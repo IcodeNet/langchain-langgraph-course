@@ -3,9 +3,11 @@
 Run it with a model server running: `python main.py ord-1002`.
 """
 
+import re
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal, TypedDict
 
 from langchain.chat_models import init_chat_model
@@ -64,13 +66,14 @@ class ReviewDecision(BaseModel):
 
     `action` is `approve` (refund the amount as asked), `edit` (refund `amount_pence` instead) or `reject` (do not
     refund; `reason` says why, and is optional). Anything else is refused: an unknown action, an amount of zero or less,
-    a field that does not exist (a misspelt `amout_pence`), or an `edit` without an amount.
+    an amount that is not a whole number of pence (`True`, `"4500"` and `4500.0` are refused, not converted), a field
+    that does not exist (a misspelt `amout_pence`), or an `edit` without an amount.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["approve", "edit", "reject"]
-    amount_pence: int | None = Field(default=None, gt=0)
+    amount_pence: int | None = Field(default=None, gt=0, strict=True)
     reason: str = ""
 
     @model_validator(mode="after")
@@ -249,11 +252,11 @@ def parse_answer(text: str) -> ReviewDecision:
     if word == "approve" and not rest:
         return ReviewDecision(action="approve")
     if word == "edit":
-        try:
-            pence = round(float(rest) * 100)
-        except ValueError:
-            raise ValueError("Type edit and an amount in pounds, for example: edit 45.50") from None
-        return ReviewDecision(action="edit", amount_pence=pence)
+        # Whole pounds, or pounds and one or two digits of pence. A decimal (not a float) turns it into pence exactly, so
+        # `edit 1.005` is refused and not rounded to 100 pence, and `inf`, `nan` and `1e5` are not amounts at all.
+        if not re.fullmatch(r"\d+(\.\d{1,2})?", rest.strip()):
+            raise ValueError("Type edit and an amount in pounds with at most two decimal places, for example: edit 45.50")
+        return ReviewDecision(action="edit", amount_pence=int(Decimal(rest.strip()) * 100))
     if word == "reject":
         return ReviewDecision(action="reject", reason=rest.strip())
     raise ValueError("Type approve, edit AMOUNT or reject REASON.")
