@@ -4,4 +4,4 @@
 
 **You build:** An agent with `create_agent` and two tools.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/05/README.md`](../../exercises/05/README.md).

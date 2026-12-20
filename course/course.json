@@ -50,6 +50,13 @@
           "steps": [
             "04"
           ]
+        },
+        {
+          "id": "the-first-agent",
+          "title": "The first agent",
+          "steps": [
+            "05"
+          ]
         }
       ]
     }
