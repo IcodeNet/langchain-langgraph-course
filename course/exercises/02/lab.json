@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Messages, prompts and streaming",
+  "description": "Build a conversation from system and human messages, fill a prompt template with values, and stream a model's answer piece by piece, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Implement build_messages, stream_answer and answer in main.py, then run the tests."
+}

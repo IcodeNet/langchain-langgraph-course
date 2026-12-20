@@ -29,6 +29,13 @@
           "steps": [
             "01"
           ]
+        },
+        {
+          "id": "messages-prompts-streaming",
+          "title": "Messages, prompts and streaming",
+          "steps": [
+            "02"
+          ]
         }
       ]
     }

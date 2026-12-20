@@ -126,7 +126,7 @@ Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` 
 python main.py "Why is the sky blue?"
 ```
 
-The answer is the real model's, so its wording is different each time you change the question, and a small model sometimes gets facts wrong. That is the reason the tests check your code and not the model's wording. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
+The answer is the real model's, so its wording can differ from run to run, and a small model sometimes gets facts wrong. That is the reason the tests check your code and not the model's wording. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
 
 To check your whole set-up at once, run `npm run doctor` in `course/`. It reports your Python, the packages and whether Ollama answers.
 
