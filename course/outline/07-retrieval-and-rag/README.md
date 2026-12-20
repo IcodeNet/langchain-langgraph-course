@@ -4,4 +4,4 @@
 
 **You build:** A question-answering bot over a small document set.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/07/README.md`](../../exercises/07/README.md).

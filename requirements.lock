@@ -111,6 +111,8 @@ meteorjson==3.13.0
     # via
     #   langgraph-sdk
     #   langsmith
+numpy==2.4.6
+    # via langchain-langgraph-course (pyproject.toml)
 ollama==0.6.5
     # via langchain-ollama
 ormsgpack==1.13.1
