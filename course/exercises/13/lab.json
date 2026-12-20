@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Testing and evaluation",
+  "description": "Test an LLM app in layers with fake models, keep a golden set of questions as data, score answers with exact match, phrases, tool-call trajectories and a judged rubric, run each question several times and fail the run when the pass rate drops, with tests that need no model and no network.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Write the 15 functions of main.py that score answers, load the golden set, run an evaluation several times and fail it below a bar, then run the tests."
+}

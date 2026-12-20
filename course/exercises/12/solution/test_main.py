@@ -56,7 +56,8 @@ from main import (
 # The most seconds that one test may take. A server starts in about half a second, so this is a long bound.
 TEST_SECONDS = 30
 
-# The most seconds that the whole run of tests may take before a timer ends it, for a hang that `run` cannot reach.
+# The most seconds that one test may take before a timer ends the whole run, for a hang that `run` cannot reach. The timer
+# is set again for every test, so a run of many fast tests is never cut short.
 HARD_STOP_SECONDS = 60
 
 MUG_LINE = "Order ord-1001: 1 mug, £8.50."
@@ -64,7 +65,7 @@ MUG_LINE = "Order ord-1001: 1 mug, £8.50."
 
 @pytest.fixture(autouse=True)
 def hard_stop():
-    """End the whole test run with a traceback if one test takes more than `HARD_STOP_SECONDS`, so that nothing can hang for ever."""
+    """End the run with a traceback if one test takes more than `HARD_STOP_SECONDS`, so that nothing can hang for ever."""
     faulthandler.dump_traceback_later(HARD_STOP_SECONDS, exit=True)
     yield
     faulthandler.cancel_dump_traceback_later()
@@ -72,11 +73,12 @@ def hard_stop():
 
 def lesson_frames_only(error: BaseException) -> BaseException:
     """Cut the frames of the event loop and of the libraries out of an error's traceback, so that a failure shows your code."""
-    folder = str(Path(__file__).parent)
+    folder = Path(__file__).parent
     kept = []
     frame = error.__traceback__
     while frame is not None:
-        if frame.tb_frame.f_code.co_filename.startswith(folder):
+        # `is_relative_to` compares whole path parts, so a sibling folder such as `<folder>-extra` does not match.
+        if Path(frame.tb_frame.f_code.co_filename).is_relative_to(folder):
             kept.append(frame)
         frame = frame.tb_next
     trimmed = None
@@ -585,6 +587,25 @@ def test_a_tool_that_is_not_allowed_is_refused_by_the_agent_and_never_reaches_th
     assert result.tools_used == ["cancel_order"]
     assert result.tool_errors == ["Error: cancel_order is not a valid tool, try one of [lookup_order, delivery_status]."]
     assert result.answer == "I cannot cancel it."
+
+
+def test_a_refused_cancel_never_reaches_the_server_which_a_probe_in_the_same_session_shows():
+    """The agent has only the allowed tools. The probe is the unfiltered `delivery_status` tool on the same server process."""
+
+    async def body(tools):
+        model = scripted(tool_call_message("cancel_order", {"order_id": "ord-1002"}), "I cannot cancel it.")
+        agent = make_agent(model, select_tools(list(tools.values())))
+        messages = await ask(agent, "Please cancel order ord-1002.")
+        probe_after_refusal = (await call(tools["delivery_status"], order_id="ord-1002")).text
+        # The control: a cancel that really reaches the server is seen by the same probe, so the probe can tell the two apart.
+        await call(tools["cancel_order"], order_id="ord-1002")
+        probe_after_real_cancel = (await call(tools["delivery_status"], order_id="ord-1002")).text
+        return tool_errors(messages), probe_after_refusal, probe_after_real_cancel
+
+    errors, after_refusal, after_real_cancel = with_server_tools(body)
+    assert errors == ["Error: cancel_order is not a valid tool, try one of [lookup_order, delivery_status]."]
+    assert after_refusal == "Order ord-1002 has shipped and is on its way."
+    assert after_real_cancel == "Order ord-1002 is cancelled."
 
 
 def test_a_server_error_goes_to_the_model_which_corrects_itself():
