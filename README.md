@@ -1,2 +1,116 @@
-# langchain-langgraph-course
-Course: building LLM apps and agents with LangChain and LangGraph (Python)
+# LangChain and LangGraph: build LLM apps and agents in Python
+
+A hands-on course for developers who write Python and want to build programs that use a large language model (LLM, a program that writes text when you give it text). It teaches **LangChain 1.x**, a library that gives every model the same interface and builds agents, and **LangGraph 1.x**, a library that runs agents as graphs that can pause, save their state and resume.
+
+Every lesson connects a concept, check questions with explained answers, working code and automated tests, in [Icode Workshop](https://github.com/IcodeNet/Icode-workshop), the course engine. You run the course on your own computer or in a GitHub codespace.
+
+**Free to run.** The lessons use a free model on your own computer through [Ollama](https://ollama.com/download). The tests use fake models that return answers written in advance, so they need no model, no API key and no network. A paid provider is optional, always labelled with its cost, and never needed to finish the course.
+
+## The lessons
+
+Lesson 1 is written. Lessons 2 to 15 are outlined in [`course/outline/`](course/outline/README.md) and move into the course as they are written.
+
+| # | Lesson | You build | Status |
+|---|---|---|---|
+| 1 | Set-up and the first model call | Ollama running; a first chat with a local model | Written |
+| 2 | Messages, prompts and streaming | A chat that streams its answer | Outline |
+| 3 | Structured output | An answer returned as a checked Python object | Outline |
+| 4 | Tools and tool calling | A model that calls a Python function | Outline |
+| 5 | The first agent | An agent with `create_agent` and two tools | Outline |
+| 6 | Middleware | Guardrails: masking personal data, limits, and a human approval before a risky tool | Outline |
+| 7 | Retrieval and RAG | A question-answering bot over a small document set | Outline |
+| 8 | LangGraph basics | A graph with state, nodes and edges | Outline |
+| 9 | Persistence and memory | Checkpoints, resuming a conversation, long-term memory | Outline |
+| 10 | Human in the loop | Interrupts: the graph pauses for a person and resumes | Outline |
+| 11 | Multi-agent graphs | A supervisor with two specialist subgraphs | Outline |
+| 12 | MCP tools in agents | An agent that uses an MCP server's tools | Outline |
+| 13 | Testing and evaluation | Fake models, a golden set of questions, scoring | Outline |
+| 14 | Observability and running it | Tracing on a local, free stack; running the graph as a service on your laptop | Outline |
+| 15 | Capstone | A support agent combining RAG, tools, memory and human approval | Outline |
+
+RAG is retrieval-augmented generation: answering from your own documents. MCP is the Model Context Protocol, a standard way to plug tools into an agent.
+
+## What you need
+
+- **Python 3.11 or later**, from [python.org](https://www.python.org/downloads/).
+- **Node.js 22.13 or later**, with npm, because Icode Workshop runs on Node.js. You write Python; Node.js only runs the course engine.
+- **Git.**
+- **Ollama** (optional for the tests, needed to try a real model): [ollama.com/download](https://ollama.com/download). Then run `ollama pull llama3.2` once. The model is a download of a couple of gigabytes and runs on an ordinary laptop.
+
+## Run it locally
+
+```sh
+git clone https://github.com/IcodeNet/langchain-langgraph-course.git
+cd langchain-langgraph-course/course
+npm run setup    # installs the pinned Icode engine, then makes a Python virtual environment in course/.venv
+npm run doctor   # checks Python, the packages and the engine; reports whether Ollama answers
+```
+
+`npm run setup` installs the exact package versions from [`requirements.lock`](requirements.lock). A virtual environment is a private folder of Python packages, so nothing is installed system-wide. The course's `.venv` is put first on the path for every course command; to use it in your own terminal, run `source .venv/bin/activate` (`.venv\Scripts\activate` on Windows).
+
+## Run it in Icode Workshop
+
+```sh
+cd course
+npm start        # opens the workshop at http://127.0.0.1:5173
+```
+
+Pick a lesson, edit **Your code** (`main.py`), then choose **Run tests**. The tests run with `pytest` inside the course's virtual environment, using fake models. Your work and progress are saved in `course/.workshop/` (git-ignored). **Reset your code to the starter** restores the starter and keeps a backup.
+
+To update, run `git pull && npm start` in `course/`.
+
+### Run it in the cloud (GitHub Codespaces)
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/IcodeNet/langchain-langgraph-course)
+
+The dev container comes with Node.js 22, Python 3.12 and Git. When the codespace is created it runs `cd course && npm run setup`; each time a client attaches, the workshop starts and opens in a browser tab (port 5173). Keep the forwarded ports private, the default.
+
+Ollama is not installed in the codespace, because the tests do not need it. To try a real model there, run `bash .devcontainer/install-ollama.sh`. A codespace has no graphics card, so a model answers slowly; running Ollama on your own computer is faster. A codespace runs under your own GitHub account and uses its monthly allowance ([how Codespaces use is measured](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)). Stop it when you take a break and delete it when you finish, after pushing your work.
+
+## Free and paid
+
+| | Cost | Notes |
+|---|---|---|
+| Ollama and a local model | **Free** | Runs on your computer. No account, no key, no per-call charge. The price is the download size and your computer's speed. |
+| The tests | **Free** | Fake chat models, scripted answers, no network. The course's CI uses no API key and no Ollama. |
+| A paid provider (OpenAI, Anthropic and others) | **Costs money** | Optional. A lesson that offers one says so and says how the provider charges (usually per token, the small pieces of text a model reads and writes). Set a spending limit with the provider before you try one. |
+
+No lesson requires a paid provider. Never commit an API key: keep it in an environment variable, and use [`.env.example`](.env.example) as the template for a local `.env` file, which git ignores.
+
+## Course commands
+
+From `course/`:
+
+| Command | What it does |
+|---|---|
+| `npm run setup` | Clones the pinned engine, installs it and the course dependencies, then makes the Python environment (`setup:python`) |
+| `npm run doctor` | Checks Node.js, npm and the course dependencies |
+| `npm run doctor:python` | Checks Python, the pinned packages and whether Ollama answers |
+| `npm start` | Starts the workshop UI (5173) and its API (4317) |
+| `npm run validate` | Checks the course structure, manifests and check questions |
+| `npm test` | Engine acceptance: every starter fails, every solution passes, and the learner journey works |
+| `npm run test:tools` | Unit tests for the runner scripts in `icode/` |
+| `npm run certificate -- --name "Your name"` | Issues your certificate of completion once every hands-on step passes |
+
+From the repository root, `python -m pytest` runs the repository's own tests (the fake chat model in `tests/fakes.py`) with the course's environment active.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. It uses fake models only, with no API key and no Ollama, and a run takes a few minutes:
+
+- **verify:** the repository scripts' unit tests and a JSON check of `course.json` and every `lab.json`;
+- **course:** setup, doctor, the repository's `pytest` tests, the runner scripts' unit tests, validate and engine acceptance, with the evidence uploaded as the `course-acceptance` artefact.
+
+`.github/workflows/links.yml` checks external links: on pull requests, the links in changed Markdown files (blocking); weekly, every link, with a PR for moved pages and an issue for dead ones. Nothing merges automatically.
+
+## Reporting a problem
+
+In the workshop, the flag in each step header (**Report a problem with this step**) opens a new issue with the step, track and versions filled in. You can also open one from [Issues](https://github.com/IcodeNet/langchain-langgraph-course/issues/new/choose). Never include keys, tokens or connection strings.
+
+## For authors
+
+[`AGENTS.md`](AGENTS.md) holds the rules for anyone, human or AI, who writes lessons. [`docs/authoring.md`](docs/authoring.md) is the authoring guide, and [`docs/learner-review-rubric.md`](docs/learner-review-rubric.md) is the review a course passes before it is listed.
+
+## Licence
+
+Copyright iCode.net Limited. All rights reserved. See [`LICENSE`](LICENSE).

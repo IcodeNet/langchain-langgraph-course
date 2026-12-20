@@ -1,0 +1,45 @@
+name: Course bug
+description: A step, a test or the workshop does not behave as the lesson says.
+title: "Step <number>: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. "Report a problem with this step" in the workshop (the flag in the step header) fills in the step, track and versions for you.
+        Please don't paste keys, tokens, connection strings or your own files.
+  - type: input
+    id: step
+    attributes:
+      label: Step
+      description: The step number and title, as the step header shows them.
+      placeholder: "1.1 Turn titles into URL slugs"
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you saw, including the first failing test and its message if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open step …
+        2. Run tests
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Workshop and course versions
+      description: From a report opened in the workshop, or `git rev-parse --short HEAD` in the course folder.

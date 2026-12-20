@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "title": "LangChain and LangGraph · Build LLM apps and agents in Python",
+  "repository": "https://github.com/IcodeNet/langchain-langgraph-course",
+  "tracks": [
+    {
+      "id": "python",
+      "title": "Python",
+      "language": "Python",
+      "runtime": "python",
+      "description": "Python 3.11 or later with pytest. Lessons run on LangChain 1.x and LangGraph 1.x, with a free local model through Ollama.",
+      "setup": "setup:python",
+      "doctor": "doctor:python",
+      "requires": {
+        "tool": "Python",
+        "minVersion": "3.11",
+        "installUrl": "https://www.python.org/downloads/"
+      }
+    }
+  ],
+  "modules": [
+    {
+      "id": "module-01-foundations",
+      "title": "Module 1 · Foundations",
+      "exercises": [
+        {
+          "id": "first-model-call",
+          "title": "Set-up and the first model call",
+          "steps": [
+            "01"
+          ]
+        }
+      ]
+    }
+  ]
+}

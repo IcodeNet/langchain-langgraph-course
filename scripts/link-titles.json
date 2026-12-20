@@ -1,0 +1,4 @@
+{
+  "$comment": "Expected Learn page titles, for links whose text names the page differently on purpose: {\"<url>\": \"<page title>\"}. The link checker compares the fetched page title with these instead of the link text.",
+  "titles": {}
+}
