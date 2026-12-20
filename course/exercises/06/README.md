@@ -118,7 +118,7 @@ HumanInTheLoopMiddleware(interrupt_on={"place_order": {"allowed_decisions": ["ap
 
 `True` instead of the dictionary allows all four decisions: `approve` (run the tool as asked), `edit` (run it with other arguments), `reject` (do not run it) and `respond` (do not run it and answer on its behalf). A tool that has no entry runs without a question. The guide is [Human-in-the-loop](https://docs.langchain.com/oss/python/langchain/human-in-the-loop).
 
-A pause is a LangGraph **interrupt**: the graph stops, saves where it stopped and returns. To save it the agent needs a **checkpointer**, an object that stores the state of a run after every step. `InMemorySaver` (from `langgraph.checkpoint.memory`) keeps it in memory, which is enough for this lesson and is lost when the program ends; lesson 9 covers stores that last. The checkpointer files each conversation under a **thread id** that you put in the config, so that one agent can serve many conversations. The whole flow has four steps:
+A pause is a LangGraph **interrupt**: the graph stops, saves where it stopped and returns. To save it the agent needs a **checkpointer**, an object that stores the state of a run after every step. `InMemorySaver` (from `langgraph.checkpoint.memory`) keeps it in memory, which is enough for this lesson and is lost when the program ends; lesson 9 covers checkpointers in depth, and why this one does not last. The checkpointer files each conversation under a **thread id** that you put in the config, so that one agent can serve many conversations. The whole flow has four steps:
 
 ```python
 from langgraph.checkpoint.memory import InMemorySaver

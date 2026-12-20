@@ -8,7 +8,7 @@ Every lesson connects a concept, check questions with explained answers, working
 
 ## The lessons
 
-Lessons 1 to 8 are written. Lessons 9 to 15 are outlined in [`course/outline/`](course/outline/README.md) and move into the course as they are written.
+Lessons 1 to 9 are written. Lessons 10 to 15 are outlined in [`course/outline/`](course/outline/README.md) and move into the course as they are written.
 
 | # | Lesson | You build | Status |
 |---|---|---|---|
@@ -20,7 +20,7 @@ Lessons 1 to 8 are written. Lessons 9 to 15 are outlined in [`course/outline/`](
 | 6 | Middleware | Guardrails: masking personal data, limits, and a human approval before a risky tool | Written |
 | 7 | Retrieval and RAG | A question-answering bot over a small document set | Written |
 | 8 | LangGraph basics | A graph with state, nodes and edges | Written |
-| 9 | Persistence and memory | Checkpoints, resuming a conversation, long-term memory | Outline |
+| 9 | Persistence and memory | Checkpoints, resuming a conversation, long-term memory | Written |
 | 10 | Human in the loop | Interrupts: the graph pauses for a person and resumes | Outline |
 | 11 | Multi-agent graphs | A supervisor with two specialist subgraphs | Outline |
 | 12 | MCP tools in agents | An agent that uses an MCP server's tools | Outline |
