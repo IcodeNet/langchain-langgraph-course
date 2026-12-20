@@ -71,7 +71,7 @@ Here `ge=1, le=100` means "at least 1, at most 100". The first argument of `tool
 ```python
 add.invoke({"a": 1, "b": 2})                                                   # 3: the plain result
 add.invoke({"name": "add", "args": {"a": 1, "b": 2}, "id": "call_1", "type": "tool_call"})
-# ToolMessage(content='3', name='add', tool_call_id='call_1')
+# ToolMessage(content='3', name='add', tool_call_id='call_1')   (shortened)
 ```
 
 If the input is a whole tool call, a dictionary whose `type` is `"tool_call"`, the tool returns a `ToolMessage`: a message that carries the result back to the model. Its `content` is the result as text, its `name` is the tool's name, and its `tool_call_id` is copied from the request. The `ToolMessage` documentation says the id is "used to associate the tool call request with the tool call response", so when the model asks for two tools in one reply, it can tell which answer belongs to which request. The tool calls in `AIMessage.tool_calls` always have `type` set to `"tool_call"`, so passing one to `invoke` returns a message. A `ToolMessage` also has a `status`, `"success"` or `"error"`.
@@ -156,7 +156,7 @@ options:
   - Ignore the request, and call the model again without an answer
 answer: Answer the request with a ToolMessage that has status "error" and the error text, and call the model again
 explanation: >-
-  The error text ("Unknown SKU 'MUG-1'. Known SKUs: ...") is exactly what the model needs to correct itself.
+  The error text ("Unknown SKU 'MUG-1'. Known SKUs: ...", where a SKU is a stock keeping unit, the shop's product code) is exactly what the model needs to correct itself.
   Crashing throws the conversation away, and ignoring the request leaves a call with no answer. The message
   keeps the tool_call_id of the request, so the conversation stays valid.
 ```
@@ -173,7 +173,7 @@ explanation: >-
 
 ## Hands-on
 
-Open **Your code**. In `main.py`, the shop data (`STOCK`, `PRICES_PENCE`), `PriceArgs`, the plain functions `check_stock` and `price_for`, `ToolLoopError`, `SYSTEM_PROMPT` and `make_model` are written for you. Write five functions. The tests are the specification, so read `test_main.py` first.
+Open **Your code**. In `main.py`, the shop data (`STOCK` and `PRICES_PENCE`: for each SKU, the shop's product code or "stock keeping unit", the units in stock and the price of one unit in pence, hundredths of a pound), `PriceArgs`, the plain functions `check_stock` and `price_for`, `ToolLoopError`, `SYSTEM_PROMPT` and `make_model` are written for you. Write five functions. The tests are the specification, so read `test_main.py` first.
 
 - `make_tools()` returns two tools in this order: `check_stock`, with the schema inferred from its type hints, and `price_for`, with `PriceArgs` as `args_schema`. Both take their descriptions from their docstrings.
 - `describe_tools(tools)` returns one line per tool, `name(argument, argument): description`, made from the tool's `name`, `args` and `description`. It is what the model is told.

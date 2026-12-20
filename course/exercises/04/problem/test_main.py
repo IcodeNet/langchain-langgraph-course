@@ -185,6 +185,22 @@ def test_run_tool_call_turns_missing_arguments_into_an_error_message():
     assert "quantity" in message.content
 
 
+@pytest.mark.parametrize("error", [RuntimeError("disk full"), KeyError("missing")])
+def test_run_tool_call_turns_any_exception_from_the_tool_into_an_error_message(error):
+    @tool
+    def broken(word: str) -> str:
+        """Always fails."""
+        raise error
+
+    message = run_tool_call(by_name([broken]), call("broken", {"word": "x"}, "call_6"))
+    assert isinstance(message, ToolMessage)
+    assert message.status == "error"
+    assert message.tool_call_id == "call_6"
+    assert message.name == "broken"
+    assert message.content.startswith("Error:")
+    assert str(error) in message.content
+
+
 def test_run_tool_call_answers_a_tool_that_does_not_exist_and_lists_the_real_ones():
     message = run_tool_call(by_name(), call("refund_order", {"order": "A1"}, "call_5"))
     assert isinstance(message, ToolMessage)

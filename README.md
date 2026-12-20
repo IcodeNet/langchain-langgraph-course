@@ -8,7 +8,7 @@ Every lesson connects a concept, check questions with explained answers, working
 
 ## The lessons
 
-Lessons 1 to 4 are written. Lessons 5 to 15 are outlined in [`course/outline/`](course/outline/README.md) and move into the course as they are written.
+Lessons 1 to 5 are written. Lessons 6 to 15 are outlined in [`course/outline/`](course/outline/README.md) and move into the course as they are written.
 
 | # | Lesson | You build | Status |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Lessons 1 to 4 are written. Lessons 5 to 15 are outlined in [`course/outline/`](
 | 2 | Messages, prompts and streaming | A chat that streams its answer | Written |
 | 3 | Structured output | An answer returned as a checked Python object | Written |
 | 4 | Tools and tool calling | A model that calls a Python function | Written |
-| 5 | The first agent | An agent with `create_agent` and two tools | Outline |
+| 5 | The first agent | An agent with `create_agent` and two tools | Written |
 | 6 | Middleware | Guardrails: masking personal data, limits, and a human approval before a risky tool | Outline |
 | 7 | Retrieval and RAG | A question-answering bot over a small document set | Outline |
 | 8 | LangGraph basics | A graph with state, nodes and edges | Outline |

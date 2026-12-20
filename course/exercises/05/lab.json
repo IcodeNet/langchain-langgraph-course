@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "The first agent",
+  "description": "Build an agent with create_agent and two tools, ask it questions, give it a step limit, handle its tool errors and watch its steps as they happen, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Implement make_tools, make_agent, recursion_limit_for, ask, tools_used and stream_steps in main.py, then run the tests."
+}
