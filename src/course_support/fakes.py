@@ -43,13 +43,16 @@ class ScriptedChatModel(BaseChatModel):
     raises `AssertionError`, so a test that makes more calls than it planned fails loudly.
 
     `calls` holds the messages of every call, and `bound_tool_names` and `bound_tool_choice` the tool names and
-    `tool_choice` of the model returned by `bind_tools`, so a test can check what the code sent.
+    `tool_choice` of the model returned by `bind_tools`, so a test can check what the code sent. `bindings` lists
+    every `bind_tools` call made on this model or any copy of it, with its tool names and `tool_choice`, so a test
+    can see that `with_structured_output` bound the schema (it calls `bind_tools` itself).
     """
 
     replies: list[Reply] = Field(default_factory=list)
     calls: list[list[BaseMessage]] = Field(default_factory=list)
     bound_tool_names: list[str] = Field(default_factory=list)
     bound_tool_choice: Any = None
+    bindings: list[dict[str, Any]] = Field(default_factory=list)
     # One shared cell, so a copy made by `bind_tools` carries on from the same place in the script.
     _position: list[int] = PrivateAttr(default_factory=lambda: [0])
 
@@ -103,7 +106,7 @@ class ScriptedChatModel(BaseChatModel):
     def bind_tools(self, tools: Sequence[Any], *, tool_choice: Any = None, **kwargs: Any) -> ScriptedChatModel:
         """Return a copy that records the tool names and `tool_choice`. The script decides whether a tool is called.
 
-        The copy shares this model's place in the script and its call log, so a test reads `calls` from either model
+        The copy shares this model's place in the script, its call log and its `bindings` list, so a test reads `calls` from either model
         and an agent that binds the tools on every turn still moves through the script. Binding never changes the
         model it is called on, so two bindings do not overwrite each other's tool names.
         """
@@ -113,8 +116,8 @@ class ScriptedChatModel(BaseChatModel):
                 names.append(str(tool.get("name") or tool.get("function", {}).get("name", "")))
             else:
                 names.append(getattr(tool, "name", getattr(tool, "__name__", str(tool))))
-        bound = self.model_copy(update={"bound_tool_names": names, "bound_tool_choice": tool_choice})
-        return bound
+        self.bindings.append({"tool_names": names, "tool_choice": tool_choice})
+        return self.model_copy(update={"bound_tool_names": names, "bound_tool_choice": tool_choice})
 
 
 def scripted(*replies: Reply) -> ScriptedChatModel:

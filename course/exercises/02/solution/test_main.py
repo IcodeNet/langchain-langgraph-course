@@ -1,11 +1,18 @@
 """Tests for lesson 2. They use a scripted fake model, so they need no Ollama and no API key."""
 
 import pytest
-from course_support.fakes import scripted
+from course_support.fakes import ScriptedChatModel, scripted
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 
 from main import MODEL_NAME, PROMPT, answer, build_messages, make_model, stream_answer
+
+
+class StreamOnlyModel(ScriptedChatModel):
+    """A fake that can only stream: a call to `invoke` fails, so code that skips `stream` is caught."""
+
+    def _generate(self, *args, **kwargs):
+        raise AssertionError("This model can only stream. Call model.stream, not model.invoke.")
 
 
 def test_make_model_returns_an_ollama_chat_model():
@@ -81,3 +88,16 @@ def test_answer_returns_the_whole_reply_as_one_string():
     model = scripted("A token is a piece of text.")
     assert answer(model, "What is a token?") == "A token is a piece of text."
     assert len(model.calls) == 1
+
+
+def test_answer_streams_the_reply_through_stream_answer():
+    model = StreamOnlyModel(replies=["A token is a piece of text."])
+    assert answer(model, "What is a token?") == "A token is a piece of text."
+    assert len(model.calls) == 1
+
+
+def test_answer_uses_the_pieces_that_stream_answer_yields(monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "stream_answer", lambda *args, **kwargs: iter(["one ", "two"]))
+    assert main.answer(scripted("unused"), "Count.") == "one two"

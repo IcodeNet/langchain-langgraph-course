@@ -4,4 +4,4 @@
 
 **You build:** An answer returned as a checked Python object.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/03/README.md`](../../exercises/03/README.md).

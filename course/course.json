@@ -36,6 +36,13 @@
           "steps": [
             "02"
           ]
+        },
+        {
+          "id": "structured-output",
+          "title": "Structured output",
+          "steps": [
+            "03"
+          ]
         }
       ]
     }
