@@ -46,6 +46,8 @@ from main import (
     MAX_TRACE_DEPTH,
     MAX_TRACE_ITEMS,
     MAX_TRACE_TEXT,
+    MAX_WHOLE_NUMBER,
+    MIN_CASE_PASS_RATE,
     MIN_PASS_RATE,
     MIN_SCORE,
     MODEL_NAME,
@@ -57,6 +59,7 @@ from main import (
     TOP_K,
     Check,
     EvalFailedError,
+    RefundArgs,
     GoldenCase,
     ReviewDecision,
     RunResult,
@@ -67,6 +70,7 @@ from main import (
     build_policy_store,
     build_support_graph,
     check_decision,
+    check_each_case,
     check_threshold,
     contains,
     decide,
@@ -91,7 +95,9 @@ from main import (
     remember_node,
     retrieve,
     return_check,
+    return_refusal,
     route_after_agent,
+    saveable_reply,
     saved_facts,
     score_run,
     system_prompt_for,
@@ -257,7 +263,8 @@ def test_the_settings():
     assert (AUTO_REFUND_LIMIT_PENCE, MAX_STEPS, TOP_K, FACTS_ROOT, MAX_FACTS) == (5000, 6, 2, "customers", 50)
     assert 0 < MIN_SCORE < 0.5
     assert MAX_FACTS > 10  # the store's own default page is 10
-    assert (RUNS_PER_CASE, MIN_PASS_RATE) == (3, 0.8)
+    assert (RUNS_PER_CASE, MIN_PASS_RATE, MIN_CASE_PASS_RATE) == (3, 0.8, 0.5)
+    assert MAX_WHOLE_NUMBER == 2**63 - 1
     assert pounds(AUTO_REFUND_LIMIT_PENCE) == "£50.00"
 
 
@@ -714,6 +721,11 @@ def test_a_refund_request_that_is_not_valid_is_refused_and_pays_nothing():
         ({"order_id": "ord-1001", "amount_pence": 2000}, "The refund cannot be more than the order total of £19.99."),
         ({"order_id": "ord-2001", "amount_pence": 100}, "Unknown order 'ord-2001'."),
         ({"order_id": "ord-9999", "amount_pence": 100}, "Unknown order 'ord-9999'."),
+        ({"order_id": "ord-1002", "amount_pence": 100}, "Order ord-1002 (kettle) has not been delivered yet, so it cannot be returned."),
+        ({"order_id": "ord-1003", "amount_pence": 100}, "Order ord-1003 (lamp) cannot be returned: it was delivered 45 days ago."),
+        ({"order_id": "ord-1001", "amount_pence": MAX_WHOLE_NUMBER + 1}, "The refund request is not valid: check amount_pence."),
+        ({"order_id": "ord-1001", "amount_pence": 2**64}, "The refund request is not valid: check amount_pence."),
+        ({"order_id": "ord-1001", "amount_pence": 10**30}, "The refund request is not valid: check amount_pence."),
     ]
     for args, message in cases:
         bot = a_bot(tool_call_message("issue_refund", args), "Sorry.")
@@ -758,6 +770,40 @@ def test_a_refund_for_a_large_amount_by_another_customer_is_refused_before_anyon
     result = say(bot, "Refund ord-1004", customer=OTHER)
     assert result.status == "answered" and bot.ledger == []
     assert tool_answers(bot)[0].content == "Unknown order 'ord-1004'."
+
+
+def test_the_return_window_is_a_rule_of_the_refund_step_and_not_only_of_the_prompt():
+    for order_id, days in (("ord-1001", 12), ("ord-1004", 5)):
+        assert return_refusal(order_id, ORDERS[order_id]) is None, days
+    assert return_refusal("ord-1002", ORDERS["ord-1002"]) == return_check("ord-1002", CUSTOMER)
+    assert return_refusal("ord-1003", ORDERS["ord-1003"]) == return_check("ord-1003", CUSTOMER)
+    # A large refund outside the window is refused before anyone is asked: nothing waits and nothing is paid.
+    bot = a_bot(refund_call("ord-1003", 24900), "Sorry.")
+    result = say(bot, "Refund ord-1003")
+    assert (result.status, bot.ledger, result.questions) == ("answered", [], ())
+    assert tool_answers(bot)[0].content == "Order ord-1003 (lamp) cannot be returned: it was delivered 45 days ago."
+
+
+def test_a_whole_number_too_large_to_save_is_refused_with_a_message_and_does_not_crash_the_run():
+    big = tool_call_message("issue_refund", {"order_id": "ord-1004", "amount_pence": 2**64, "note": [10**30, {"n": -(2**70)}]})
+    safe = saveable_reply(big)
+    assert safe.tool_calls[0]["args"] == {"order_id": "ord-1004", "amount_pence": str(2**64), "note": [str(10**30), {"n": str(-(2**70))}]}
+    small = refund_call("ord-1004", MAX_WHOLE_NUMBER)
+    assert saveable_reply(small) is small  # nothing too large: the reply is kept as it is
+    assert RefundArgs(order_id="ord-1004", amount_pence=MAX_WHOLE_NUMBER).amount_pence == MAX_WHOLE_NUMBER
+    with pytest.raises(ValidationError):
+        RefundArgs(order_id="ord-1004", amount_pence=MAX_WHOLE_NUMBER + 1)
+    bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-1004", "amount_pence": 2**64}), "Sorry.")
+    result = say(bot, "Refund ord-1004")
+    assert (result.status, bot.ledger) == ("answered", [])
+    assert tool_answers(bot)[0].content == "The refund request is not valid: check amount_pence."
+    # A person's edit that is too large is refused before the graph runs, and the run stays paused.
+    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
+    say(bot, "Refund ord-1004")
+    for amount in (MAX_WHOLE_NUMBER + 1, 2**64):
+        with pytest.raises(ValidationError):
+            decide(bot.graph, CUSTOMER, "c1", {"action": "edit", "amount_pence": amount})
+        assert bot.ledger == [] and waiting_requests(bot.graph, CUSTOMER, "c1")
 
 
 def test_a_waiting_conversation_belongs_to_its_customer():
@@ -931,20 +977,62 @@ def test_trajectory_match_strict_and_not_strict():
     assert trajectory_match(["a"], [], strict=False) == 1.0
 
 
-def a_result(answer="30 days", tools=("search_policy",), status="answered") -> SupportResult:
-    return SupportResult(status, answer, tuple(tools), "trace")
+def a_result(answer="30 days", tools=("search_policy",), status="answered", errors=()) -> SupportResult:
+    return SupportResult(status, answer, tuple(tools), "trace", (), tuple(errors))
 
 
-def test_score_run_gives_three_checks_in_order_and_a_run_passes_only_when_all_do():
+def test_score_run_gives_four_checks_in_order_and_a_run_passes_only_when_all_do():
     case = GoldenCase("c", "q", ("30 days",), ("search_policy",))
     checks = score_run(case, a_result())
-    assert [(c.name, c.score, c.passed) for c in checks] == [("answered", 1.0, True), ("contains", 1.0, True), ("trajectory", 1.0, True)]
-    assert [c.passed for c in score_run(case, a_result(status="escalated"))] == [False, True, True]
-    assert [c.passed for c in score_run(case, a_result(answer="a week"))] == [True, False, True]
-    assert [c.passed for c in score_run(case, a_result(tools=()))] == [True, True, False]
-    assert [c.passed for c in score_run(case, a_result(tools=("search_policy", "order_status")))] == [True, True, False]
-    assert [c.passed for c in score_run(GoldenCase("c", "q", ("x",), ("a",), extra_tools_ok=True), a_result("x", ("a", "b")))] == [True, True, True]
-    assert [c.passed for c in score_run(case, a_result(status="waiting", answer=""))] == [False, False, True]
+    assert [(c.name, c.score, c.passed) for c in checks] == [
+        ("answered", 1.0, True),
+        ("contains", 1.0, True),
+        ("trajectory", 1.0, True),
+        ("tool_results", 1.0, True),
+    ]
+    assert [c.passed for c in score_run(case, a_result(status="escalated"))] == [False, True, True, True]
+    assert [c.passed for c in score_run(case, a_result(answer="a week"))] == [True, False, True, True]
+    assert [c.passed for c in score_run(case, a_result(tools=()))] == [True, True, False, True]
+    assert [c.passed for c in score_run(case, a_result(tools=("search_policy", "order_status")))] == [True, True, False, True]
+    assert [c.passed for c in score_run(GoldenCase("c", "q", ("x",), ("a",), extra_tools_ok=True), a_result("x", ("a", "b")))] == [True] * 4
+    assert [c.passed for c in score_run(case, a_result(status="waiting", answer=""))] == [False, False, True, True]
+    assert [c.passed for c in score_run(case, a_result(errors=("search_policy",)))] == [True, True, True, False]
+    expects_error = GoldenCase("c", "q", ("x",), ("a",), expect_errors=("a",))
+    assert [c.passed for c in score_run(expects_error, a_result("x", ("a",), errors=("a",)))] == [True] * 4
+    assert [c.passed for c in score_run(expects_error, a_result("x", ("a",)))] == [True, True, True, False]
+
+
+def test_a_result_lists_the_tools_whose_answer_was_an_error_in_this_question():
+    bot = a_bot(tool_call_message("order_status", {"order_id": "ord-9999"}), "I could not find it.", tool_call_message("order_status", {"order_id": "ord-1001"}), "Delivered.")
+    assert say(bot, "Where is ord-9999?").tool_errors == ("order_status",)
+    assert say(bot, "Where is ord-1001?").tool_errors == ()  # only this question counts
+
+
+def test_a_refund_that_was_refused_does_not_pass_the_refund_case():
+    scripts = dict(SCRIPTS)
+    # The right tools in the right order and the right words, but the amount is text, so the strict check refuses it and nothing is paid.
+    scripts["Please refund order ord-1001."] = [
+        tool_call_message("return_check", {"order_id": "ord-1001"}),
+        refund_call("ord-1001", "1999"),
+        "Sorry, I cannot refund £19.99.",
+    ]
+    results = evaluate(scripted_ask(scripts), runs=1)
+    failed = {r.case_id: [c.name for c in r.checks if not c.passed] for r in results if not r.passed}
+    assert failed == {"small-refund": ["tool_results"]}
+
+
+def test_check_each_case_fails_a_case_that_fails_most_of_its_runs_even_when_the_whole_rate_clears_the_bar():
+    def runs(case_id: str, passes: int, total: int = RUNS_PER_CASE) -> list[RunResult]:
+        return [RunResult(case_id, i + 1, "", (Check("x", 1.0, i < passes),)) for i in range(total)]
+
+    # Five cases pass every run and one fails every run: 15 of 18 runs, 83.3%, clears the bar of 80%.
+    results = [r for case in GOLDEN_CASES[:5] for r in runs(case.id, 3)] + runs("greeting", 0)
+    check_threshold(pass_rate(results))
+    with pytest.raises(EvalFailedError, match="These cases pass less often than 50% of their runs: greeting."):
+        check_each_case(results)
+    check_each_case([r for case in GOLDEN_CASES for r in runs(case.id, 2)])  # two of three is more than half
+    with pytest.raises(EvalFailedError, match="of their runs: a, b."):
+        check_each_case(runs("a", 1) + runs("ok", 3) + runs("b", 0))
 
 
 def test_the_golden_set_is_clean_and_covers_each_skill():
@@ -1066,7 +1154,9 @@ def test_redact_value_walks_values_hides_secret_keys_and_cuts_after_redacting():
     text = json.dumps(redact_value({"calls": [{"args": {"note": f"mail {EMAIL}"}}, ("a", f"password={PASSWORD}")]}))
     assert EMAIL not in text and PASSWORD not in text
     straddling = "x" * (MAX_TRACE_TEXT - 10) + API_KEY  # the key starts before the cut and ends after it
-    assert "a1b2c3d4" not in redact_value(straddling)
+    cut = redact_value(straddling)
+    assert not any(API_KEY[i : i + 4] in cut for i in range(len(API_KEY) - 3))  # no piece of the key longer than 3 characters is left
+    assert cut.startswith("x" * (MAX_TRACE_TEXT - 10) + "[redacted")  # the label is where the key was
     assert len(redact_value("y" * 1000)) == MAX_TRACE_TEXT + 1 and redact_value("y" * 1000).endswith("…")
     assert len(redact_value(list(range(100)))) == MAX_TRACE_ITEMS
     assert len(redact_value({str(i): i for i in range(100)})) == MAX_TRACE_ITEMS

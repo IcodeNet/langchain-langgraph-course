@@ -8,7 +8,7 @@ The 15 lessons build from a first model call to a capstone: a support agent that
 
 ## The lessons
 
-All 15 lessons are written. The planned outline, with each lesson's learning goal, is kept in [`course/outline/`](course/outline/README.md).
+All 15 lessons are written. The outline, with each lesson's learning goal, is kept in [`course/outline/`](course/outline/README.md).
 
 | # | Lesson | You build | Status |
 |---|---|---|---|
@@ -27,6 +27,8 @@ All 15 lessons are written. The planned outline, with each lesson's learning goa
 | 13 | Testing and evaluation | Fake models, a golden set of questions, scoring | Written |
 | 14 | Observability and running it | Tracing on a local, free stack; running the graph as a service on your laptop | Written |
 | 15 | Capstone | A support agent combining RAG, tools, memory and human approval | Written |
+
+Module 1 ends with a recap step, [Recap: what we learned](course/exercises/16/README.md), which goes back over what each of the 15 lessons solved and what changes in production. It has no hands-on.
 
 RAG is retrieval-augmented generation: answering from your own documents. MCP is the Model Context Protocol, a standard way to plug tools into an agent.
 

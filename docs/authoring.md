@@ -14,7 +14,7 @@ course/
     README.md              the lesson
     problem/               failing starter (main.py) and its tests (test_main.py)
     solution/              passing main.py and the same tests
-  outline/NN-slug/         lessons not yet written: title, learning goal, "To be written"
+  outline/NN-slug/         each lesson's title, learning goal and status: a link to the lesson, or "To be written"
   icode/                   runner scripts, the Python environment script and the engine pin (engine.json)
 pyproject.toml             exact versions of the direct Python dependencies
 requirements.lock          every Python package, pinned
@@ -39,7 +39,7 @@ Learners see step numbers within each module (`0.1`, `1.1`): the number at the s
    - `problem/test_main.py`: pytest tests that are the specification. They import the fake chat model with `from course_support.fakes import scripted` and never call a real model.
    - `problem/pytest.ini` and `solution/pytest.ini`: `addopts = --tb=short`, so that the output of the unfinished starter stays short. New lessons use this per-folder `pytest.ini` approach. Lesson 5 hides starter tracebacks with `__tracebackhide__` lines instead, and stays as it is.
    - `solution/`: the same files, with a passing `main.py`. The tests are identical to `problem/`.
-2. Move the lesson's folder out of `course/outline/`, list the step in its module in `course/course.json`, in ascending ID order, before the module's recap, and update the README's lesson table.
+2. Set the lesson's stub in `course/outline/` to "Written" with a link to the lesson, list the step in its module in `course/course.json`, in ascending ID order, before the module's recap, and update the README's lesson table.
 3. Check questions are fenced `question` blocks of YAML (`prompt`, optional `options`, `answer`, `explanation`, optional `id`). Quote a value that contains `: `, or rephrase it. Prefer the option text as the `answer`, and give each question a stable `id`.
 
 ## Add a recap
@@ -83,7 +83,7 @@ node ../scripts/check-links.mjs --files exercises/NN/README.md   # links in one 
 ## Publish checklist
 
 - [ ] The README, `LICENSE` and `AGENTS.md` describe this course, and the Codespaces badge points at this repository.
-- [ ] Every lesson in the README's table is written, and `course/outline/` is empty.
+- [ ] Every lesson in the README's table is written, and every stub in `course/outline/` says "Written" and links to its lesson.
 - [ ] CI is green on `main`: `verify`, `course` and link health, with fake models only.
 - [ ] Every paid step declares `cost` and documents shutdown and verification.
 - [ ] No secrets, personal data or real customer data; examples use synthetic data.

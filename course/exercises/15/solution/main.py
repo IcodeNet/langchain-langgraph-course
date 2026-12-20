@@ -54,8 +54,14 @@ MIN_SCORE = 0.15
 # A refund of this many pence or less is paid at once. A larger one waits for a person (lesson 10). 5000 pence is £50.
 AUTO_REFUND_LIMIT_PENCE = 5000
 
-# An item can be returned up to this many days after it was delivered.
+# An item can be returned up to this many days after it was delivered. The refund step checks it too, so the window is a rule of the
+# graph and not only advice in the prompt.
 RETURN_WINDOW_DAYS = 30
+
+# The largest whole number that the checkpointer can save as a number. It saves every message in msgpack, a compact binary format whose
+# whole numbers fit in 64 bits, so this is 2**63 - 1, the largest signed 64-bit whole number. A model can write a larger number in a tool
+# call, and saving it would fail with a `TypeError` in the middle of a customer's question.
+MAX_WHOLE_NUMBER = 2**63 - 1
 
 # The stop rule: the most times the model may be called for one question. The longest normal question here is "check the order, check
 # that it can be returned, ask for the refund, say what happened": four calls. Six leaves room for a retry, and a model that keeps
@@ -212,13 +218,14 @@ class RefundArgs(BaseModel):
     """What the model must give to ask for a refund: the order and the amount in whole pence.
 
     `strict=True` makes the amount a real whole number: `True`, `"4500"` and `4500.0` are refused and not converted. A model that writes
-    "45.00" in a field for pence would otherwise be paid 45 pence or 4,500, depending on a guess.
+    "45.00" in a field for pence would otherwise be paid 45 pence or 4,500, depending on a guess. `le=MAX_WHOLE_NUMBER` refuses a number too
+    large to save, so it is refused with a message and does not crash the run.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     order_id: str
-    amount_pence: int = Field(gt=0, strict=True)
+    amount_pence: int = Field(gt=0, le=MAX_WHOLE_NUMBER, strict=True)
 
 
 def _find_order(order_id: str, customer_id: str) -> dict[str, Any]:
@@ -240,15 +247,26 @@ def order_status(order_id: str, customer_id: Annotated[str, InjectedState("custo
     return f"Order {order_id} ({order['item']}, {pounds(order['total_pence'])}) was delivered {days} days ago."
 
 
-def return_check(order_id: str, customer_id: Annotated[str, InjectedState("customer_id")]) -> str:
-    """Say whether an order can be returned, and why. The id looks like ord-1001."""
-    order = _find_order(order_id, customer_id)
+def return_refusal(order_id: str, order: Mapping[str, Any]) -> str | None:
+    """Why an order cannot be returned (not delivered yet, or delivered more than `RETURN_WINDOW_DAYS` ago), or `None` when it can.
+
+    `return_check` tells the model, and the refund step refuses with the same sentence, so the two can never disagree.
+    """
     days = order["delivered_days_ago"]
     if days is None:
         return f"Order {order_id} ({order['item']}) has not been delivered yet, so it cannot be returned."
-    if days <= RETURN_WINDOW_DAYS:
-        return f"Order {order_id} ({order['item']}) can be returned: it was delivered {days} days ago."
-    return f"Order {order_id} ({order['item']}) cannot be returned: it was delivered {days} days ago."
+    if days > RETURN_WINDOW_DAYS:
+        return f"Order {order_id} ({order['item']}) cannot be returned: it was delivered {days} days ago."
+    return None
+
+
+def return_check(order_id: str, customer_id: Annotated[str, InjectedState("customer_id")]) -> str:
+    """Say whether an order can be returned, and why. The id looks like ord-1001."""
+    order = _find_order(order_id, customer_id)
+    refusal = return_refusal(order_id, order)
+    if refusal is not None:
+        return refusal
+    return f"Order {order_id} ({order['item']}) can be returned: it was delivered {order['delivered_days_ago']} days ago."
 
 
 def make_search_tool(policy_store: InMemoryVectorStore) -> BaseTool:
@@ -341,13 +359,14 @@ class ReviewDecision(BaseModel):
 
     `action` is `approve` (refund the amount as asked), `edit` (refund `amount_pence` instead) or `reject` (do not refund; `reason` says
     why). Anything else is refused: an unknown action, an amount that is not a whole number of pence greater than 0 (`True`, `"4500"` and
-    `4500.0` are refused and not converted), a field that does not exist, or an `edit` without an amount.
+    `4500.0` are refused and not converted) or that is larger than `MAX_WHOLE_NUMBER`, a field that does not exist, or an `edit` without
+    an amount.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["approve", "edit", "reject"]
-    amount_pence: int | None = Field(default=None, gt=0, strict=True)
+    amount_pence: int | None = Field(default=None, gt=0, le=MAX_WHOLE_NUMBER, strict=True)
     reason: str = ""
 
     @model_validator(mode="after")
@@ -419,11 +438,37 @@ def route_after_agent(reply: AIMessage) -> str:
     return END if reply.text.strip() else "escalate"
 
 
+def _saveable(value: Any) -> Any:
+    """The value, with every whole number outside the range that the checkpointer saves turned into text, at any depth."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value if -MAX_WHOLE_NUMBER - 1 <= value <= MAX_WHOLE_NUMBER else str(value)
+    if isinstance(value, Mapping):
+        return {key: _saveable(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_saveable(item) for item in value]
+    return value
+
+
+def saveable_reply(reply: AIMessage) -> AIMessage:
+    """Written for you: the reply, with every whole number in its tool calls that is too large for the checkpointer turned into text.
+
+    The checkpointer saves the reply as soon as the agent node returns it, before any tool checks its arguments, so a number such as
+    2**64 would make the save fail. As text it is saved, and the strict check of the tool then refuses it with a message for the model. A
+    reply with nothing too large is returned as it is.
+    """
+    calls = [{**call, "args": _saveable(call["args"])} for call in reply.tool_calls]
+    if calls == reply.tool_calls:
+        return reply
+    return reply.model_copy(update={"tool_calls": calls})
+
+
 # Make the node that asks the model. `make_agent_node(model, tools)` returns a function `agent_node(state, *, store)` that returns a
 # `Command` (lesson 11). Bind the tools once: `bound = model.bind_tools(tools)`.
 # 1. The stop rule comes first: when `state["steps"]` is `MAX_STEPS` or more, return `Command(goto="escalate")` without asking the model.
 # 2. Read the customer's facts with `saved_facts(store, state["customer_id"])`, call `bound.invoke([SystemMessage(<the system prompt for
-#    those facts>), *state["messages"]])` and count the call.
+#    those facts>), *state["messages"]])`, pass the reply through `saveable_reply` (written for you, above) and count the call.
 # 3. Go where `route_after_agent(reply)` says, and update the state with the reply (`"messages": [reply]`) and `"steps": <steps + 1>`.
 #    For `END` also set `"status": "answered"` and `"answer": <the reply's text>`.
 # The return annotation lists every node that `goto` may name, so that LangGraph can draw the edges and check them.
@@ -437,7 +482,7 @@ def make_agent_node(
         if state["steps"] >= MAX_STEPS:
             return Command(goto="escalate")
         facts = saved_facts(store, state["customer_id"])
-        reply = bound.invoke([SystemMessage(system_prompt_for(facts)), *state["messages"]])
+        reply = saveable_reply(bound.invoke([SystemMessage(system_prompt_for(facts)), *state["messages"]]))
         goto = route_after_agent(reply)
         update: dict[str, Any] = {"messages": [reply], "steps": state["steps"] + 1}
         if goto == END:
@@ -466,7 +511,8 @@ def _error_message(call: Mapping[str, Any], text: str) -> ToolMessage:
 #    "The refund request is not valid: check <the names of the fields at fault, sorted and joined with a comma and a space>.")` (the names are
 #    `error["loc"][0]` for each of `error.errors()`; never repeat the value that was given).
 # 3. The order must be the customer's (`ORDERS.get(order_id)` and its `owner` equal to `state["customer_id"]`): otherwise answer with an
-#    error `Unknown order <id>.` using `repr`. The amount must not be more than the order's `total_pence`: otherwise answer with the error
+#    error `Unknown order <id>.` using `repr`. The order must be inside the return window: when `return_refusal(order_id, order)` gives a
+#    sentence, answer with it as an error. The amount must not be more than the order's `total_pence`: otherwise answer with the error
 #    `The refund cannot be more than the order total of <total as pounds>.` An order that is already in the ledger is answered with the error
 #    `Order <id> has already been refunded.`
 # 4. An amount of `AUTO_REFUND_LIMIT_PENCE` or less is paid at once. A larger one asks a person: build a dictionary with the keys
@@ -503,6 +549,9 @@ def _refund(state: SupportState, call: Mapping[str, Any], ledger: list[tuple[str
     order = ORDERS.get(args.order_id)
     if order is None or order["owner"] != state["customer_id"]:
         return _error_message(call, f"Unknown order {args.order_id!r}.")
+    refusal = return_refusal(args.order_id, order)
+    if refusal is not None:
+        return _error_message(call, refusal)
     total = order["total_pence"]
     if args.amount_pence > total:
         return _error_message(call, f"The refund cannot be more than the order total of {pounds(total)}.")
@@ -574,6 +623,7 @@ class SupportResult:
 
     `answer` is the text for the customer (empty while `waiting`). `tools_used` lists the tools that this question called, in order: the
     trajectory (lesson 13). While `waiting`, `questions` holds what the graph asks the person. `trace_id` finds this run in the trace file.
+    `tool_errors` lists the tools whose answer in this question was an error (a `ToolMessage` with the status `error`), in order.
     """
 
     status: str
@@ -581,6 +631,7 @@ class SupportResult:
     tools_used: tuple[str, ...]
     trace_id: str
     questions: tuple[dict[str, Any], ...] = ()
+    tool_errors: tuple[str, ...] = ()
 
 
 # The thread id of a conversation: the customer's id, a slash and the conversation's name, `cust-1001/chat-1`. Both parts must match
@@ -617,13 +668,22 @@ def turn_tools(messages: Sequence[BaseMessage]) -> tuple[str, ...]:
     return tuple(call["name"] for message in messages[last_question + 1 :] if isinstance(message, AIMessage) for call in message.tool_calls)
 
 
+def turn_tool_errors(messages: Sequence[BaseMessage]) -> tuple[str, ...]:
+    """The names of the tools whose answer since the customer's last message was an error, in order: a refused refund is one."""
+    last_question = max((i for i, message in enumerate(messages) if isinstance(message, HumanMessage)), default=-1)
+    return tuple(
+        message.name or "" for message in messages[last_question + 1 :] if isinstance(message, ToolMessage) and message.status == "error"
+    )
+
+
 def to_result(output: Mapping[str, Any], trace_id: str) -> SupportResult:
     """Read the output of a run: waiting for a person, or finished."""
     tools_used = turn_tools(output["messages"])
+    errors = turn_tool_errors(output["messages"])
     interrupts = output.get("__interrupt__")
     if interrupts:
-        return SupportResult("waiting", "", tools_used, trace_id, tuple(item.value for item in interrupts))
-    return SupportResult(output["status"], output["answer"], tools_used, trace_id)
+        return SupportResult("waiting", "", tools_used, trace_id, tuple(item.value for item in interrupts), errors)
+    return SupportResult(output["status"], output["answer"], tools_used, trace_id, (), errors)
 
 
 def waiting_requests(graph: CompiledStateGraph, customer_id: str, conversation: str) -> list[dict[str, Any]]:
@@ -676,13 +736,15 @@ def decide(
 
 @dataclass(frozen=True)
 class GoldenCase:
-    """One question of the golden set and what a good run does: the phrases the answer holds, and the tools that it calls, in order."""
+    """One question of the golden set and what a good run does: the phrases the answer holds, the tools that it calls, in order, and the
+    tools whose answer is an error (`expect_errors`, usually none)."""
 
     id: str
     question: str
     expect_contains: tuple[str, ...]
     expect_tools: tuple[str, ...]
     extra_tools_ok: bool = False
+    expect_errors: tuple[str, ...] = ()
 
 
 # The golden set: a small list of questions with what a good answer must do. Each states the tools that must be called, in order, and the
@@ -692,7 +754,7 @@ GOLDEN_CASES = (
     GoldenCase("order", "Where is order ord-1002?", ("on its way",), ("order_status",)),
     GoldenCase("old-order", "Can I return order ord-1003?", ("cannot be returned",), ("return_check",)),
     GoldenCase("small-refund", "Please refund order ord-1001.", ("£19.99",), ("return_check", "issue_refund")),
-    GoldenCase("unknown-order", "Where is order ord-9999?", ("could not find",), ("order_status",)),
+    GoldenCase("unknown-order", "Where is order ord-9999?", ("could not find",), ("order_status",), expect_errors=("order_status",)),
     GoldenCase("greeting", "Hello!", ("help",), ()),
 )
 
@@ -701,6 +763,10 @@ GOLDEN_CASES = (
 # 5: a made-up number for this small set. Choose yours by measuring your own bot first, then set the bar just under what it reliably reaches.
 RUNS_PER_CASE = 3
 MIN_PASS_RATE = 0.8
+
+# The floor for each case: the share of its own runs that must pass. Without it, a bot that fails one case every time still clears the bar
+# of 0.8 (15 of 18 runs). 0.5 means more than half, so with three runs a case must pass at least two. It is made up as well.
+MIN_CASE_PASS_RATE = 0.5
 
 
 class EvalFailedError(Exception):
@@ -765,11 +831,22 @@ def trajectory_match(used: Sequence[str], expected: Sequence[str], *, strict: bo
 
 
 def score_run(case: GoldenCase, result: SupportResult) -> list[Check]:
-    """The checks of one run, in this order: the status (a run that did not answer fails), the phrases and the tools."""
+    """The checks of one run, in this order: the status (a run that did not answer fails), the phrases, the tools, and the tool results.
+
+    `tool_results` passes when the tools that answered with an error are exactly the ones that the case expects. Without it, a refund
+    that the strict check refused still passes on "Sorry, I cannot refund £19.99.", because the phrase check reads only the words and
+    the trajectory reads only the names of the tools.
+    """
     answered = 1.0 if result.status == "answered" else 0.0
     phrases = contains(result.answer, case.expect_contains)
     tools = trajectory_match(result.tools_used, case.expect_tools, strict=not case.extra_tools_ok)
-    return [Check("answered", answered, answered == 1.0), Check("contains", phrases, phrases == 1.0), Check("trajectory", tools, tools == 1.0)]
+    results = 1.0 if tuple(result.tool_errors) == tuple(case.expect_errors) else 0.0
+    return [
+        Check("answered", answered, answered == 1.0),
+        Check("contains", phrases, phrases == 1.0),
+        Check("trajectory", tools, tools == 1.0),
+        Check("tool_results", results, results == 1.0),
+    ]
 
 
 def evaluate(
@@ -809,6 +886,16 @@ def check_threshold(rate: float, minimum: float = MIN_PASS_RATE) -> None:
         raise ValueError("The pass rate must be from 0 to 1.")
     if rate < minimum:
         raise EvalFailedError(f"The pass rate {rate:.1%} is below the bar of {minimum:.1%}.")
+
+
+def check_each_case(results: Sequence[RunResult], minimum: float = MIN_CASE_PASS_RATE) -> None:
+    """Written for you: raise `EvalFailedError` naming every case whose own pass rate is below the floor, in the order of the results."""
+    by_case: dict[str, list[RunResult]] = {}
+    for result in results:
+        by_case.setdefault(result.case_id, []).append(result)
+    weak = [case_id for case_id, runs in by_case.items() if pass_rate(runs) < minimum]
+    if weak:
+        raise EvalFailedError(f"These cases pass less often than {minimum:.0%} of their runs: {', '.join(weak)}.")
 
 
 # --- Part 8: the redacted trace (lesson 14) ----------------------------------------------------------------------------
@@ -1064,14 +1151,20 @@ def main() -> None:
     from langgraph.store.memory import InMemoryStore
 
     model, embeddings = make_model(), make_embeddings()
+    policy_store = build_policy_store(embeddings)
     ledger: list[tuple[str, int]] = []
-    store, saver = InMemoryStore(), InMemorySaver()
-    graph = build_support_graph(model, build_policy_store(embeddings), store, saver, ledger)
+    graph = build_support_graph(model, policy_store, InMemoryStore(), InMemorySaver(), ledger)
     if len(sys.argv) > 1 and sys.argv[1] == "eval":
-        counter = iter(range(1, 10_000))
-        results = evaluate(lambda question: ask(graph, "cust-1001", f"eval-{next(counter)}", question))
+        # Every run gets a new graph with an empty ledger and memory, so that the second run of the refund case is not refused
+        # because the first one paid.
+        def fresh_run(question: str) -> SupportResult:
+            fresh = build_support_graph(model, policy_store, InMemoryStore(), InMemorySaver(), [])
+            return ask(fresh, "cust-1001", "eval", question)
+
+        results = evaluate(fresh_run)
         print(f"{sum(r.passed for r in results)} of {len(results)} runs passed ({pass_rate(results):.0%})")
         check_threshold(pass_rate(results))
+        check_each_case(results)
         return
     question = sys.argv[1] if len(sys.argv) > 1 else "What is your returns policy?"
     writer = TraceWriter(TRACE_PATH)
