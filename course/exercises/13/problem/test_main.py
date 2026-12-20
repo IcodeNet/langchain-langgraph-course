@@ -50,6 +50,7 @@ from main import (
     find_regressions,
     find_sensitive,
     load_golden_set,
+    luhn_valid,
     make_bot,
     make_model,
     make_tools,
@@ -57,6 +58,7 @@ from main import (
     order_status,
     parse_judge_score,
     pass_rate,
+    percent_pair,
     return_check,
     rubric_prompt,
     rubric_score,
@@ -195,6 +197,7 @@ def test_exact_match_passes_only_when_the_whole_answer_is_the_expected_text():
     assert exact_match("  i CAN only help with orders and returns  ", OFF_TOPIC_ANSWER) == 1.0
     assert exact_match(f"Sorry. {OFF_TOPIC_ANSWER}", OFF_TOPIC_ANSWER) == 0.0
     assert exact_match("The order is on its way", "on its way") == 0.0
+    assert exact_match("On its way, but late.", "on its way") == 0.0  # an answer that only starts with the text is not the text
     assert exact_match("", "yes") == 0.0
     assert exact_match("  ", "yes") == 0.0
 
@@ -354,7 +357,7 @@ def test_the_rubric_prompt_holds_the_question_the_rubric_and_the_answer_between_
 
 
 def test_parse_judge_score_reads_the_number_after_score():
-    replies = [("Score: 4", 4), ("score:5", 5), ("  SCORE: 1 because it is wrong", 1), ("Score: 3/5", 3), ("Score: 2\nVague.", 2)]
+    replies = [("Score: 4", 4), ("score:5", 5), ("  SCORE: 1  \n", 1), ("Score: 3.", 3), ("\nScore:2", 2)]
     for reply, score in replies:
         assert parse_judge_score(reply) == score, reply
 
@@ -372,6 +375,21 @@ def test_parse_judge_score_refuses_a_reply_that_is_not_in_the_form_and_names_it(
     with pytest.raises(ValueError, match="The judge did not reply with 'Score: N': Looks fine to me"):
         parse_judge_score("Looks fine to me")
     assert issubclass(JudgeError, ValueError)
+
+
+def test_parse_judge_score_does_not_read_a_hedged_or_padded_reply_as_a_score():
+    # A judge that hedges has not given a score, and reading its first digit would give it one.
+    hedged = ["Score: 4.5", "Score: 3 or 4", "Score: 3/5", "Score: 4 5", "Score: 4 because it is polite", "Score: 2\nVague.", "Score: 4..", "Score: 3-4"]
+    for reply in hedged:
+        with pytest.raises(JudgeError, match="The judge did not reply with 'Score: N': "):
+            parse_judge_score(reply)
+    with pytest.raises(JudgeError, match="The judge did not reply with 'Score: N': Score: 4.5"):
+        parse_judge_score("Score: 4.5")
+
+
+def test_a_hedging_judge_stops_the_evaluation_like_any_unreadable_judge():
+    with pytest.raises(JudgeError):
+        rubric_score(scripted("Score: 3 or 4"), "Where is it?", "On its way.", "Says where it is.")
 
 
 def test_rubric_score_maps_the_judges_whole_number_to_zero_to_one():
@@ -479,21 +497,139 @@ def test_a_golden_set_with_a_problem_is_refused_with_a_clear_message(tmp_path):
         (golden_with({"id": "a", "rubric": "R"}), "Every case needs an id and a question."),
         (golden_with({"id": "a", "question": "  ", "rubric": "R"}), "Every case needs an id and a question."),
         (golden_with({"id": " ", "question": "Q?", "rubric": "R"}), "Every case needs an id and a question."),
-        (golden_with({"id": "a", "question": "Q?", "expect_contain": ["x"]}), "Case a has an unknown key: expect_contain."),
-        (golden_with(ok, {"id": "a", "question": "Q2?", "rubric": "R"}), "Two cases have the id a."),
-        (golden_with({"id": "a", "question": "Q?"}), "Case a does not check the answer."),
-        (golden_with({"id": "a", "question": "Q?", "expect_contains": []}), "Case a does not check the answer."),
-        (golden_with({"id": "a", "question": "Q?", "expect_tools": ["order_status"]}), "Case a does not check the answer."),
-        (golden_with({"id": "a", "question": "Q?", "expect_tools": []}), "Case a does not check the answer."),
-        (golden_with({"id": "a", "question": "Q? Write to jo.bloggs@example.com", "rubric": "R"}), "Case a holds private data: email address."),
-        (golden_with({"id": "a", "question": "Q?", "expect_contains": ["call 07700 900123"]}), "Case a holds private data: phone number."),
-        (golden_with({"id": "a", "question": "Q?", "rubric": "Uses key AKIA" + "A" * 16}), "Case a holds private data: secret."),
-        (golden_with({"id": "a", "question": "Q?", "expect_exact": "Mail me at x@example.org"}), "Case a holds private data: email address."),
+        (golden_with({"id": "a", "question": "Q?", "expect_contain": ["x"]}), f"Case 1 has a key that is not allowed. The keys that are allowed: {ALLOWED_CASE_KEYS}."),
+        (golden_with(ok, {"id": "a", "question": "Q2?", "rubric": "R"}), "Case 2 has the same id as an earlier case."),
+        (golden_with({"id": "a", "question": "Q?"}), "Case 1 does not check the answer."),
+        (golden_with({"id": "a", "question": "Q?", "expect_contains": []}), "Case 1 does not check the answer."),
+        (golden_with({"id": "a", "question": "Q?", "expect_tools": ["order_status"]}), "Case 1 does not check the answer."),
+        (golden_with({"id": "a", "question": "Q?", "expect_tools": []}), "Case 1 does not check the answer."),
+        (golden_with({"id": "a", "question": "Q? Write to jo.bloggs@example.com", "rubric": "R"}), "Case 1 holds private data in question: email address."),
+        (golden_with({"id": "a", "question": "Q?", "expect_contains": ["call 07700 900123"]}), "Case 1 holds private data in expect_contains: phone number."),
+        (golden_with({"id": "a", "question": "Q?", "rubric": "Uses key AKIA" + "A" * 16}), "Case 1 holds private data in rubric: secret."),
+        (golden_with({"id": "a", "question": "Q?", "expect_exact": "Mail me at x@example.org"}), "Case 1 holds private data in expect_exact: email address."),
+        (golden_with({"id": "a", "question": "Q?", "expect_exact": "Pay with 4111 1111 1111 1111"}), "Case 1 holds private data in expect_exact: card number."),
     ]
     for data, message in problems:
         with pytest.raises(ValueError) as error:
             load_golden_set(write_golden(tmp_path, data))
         assert str(error.value) == message, data
+
+
+ALLOWED_CASE_KEYS = "expect_contains, expect_exact, expect_tools, extra_tools_ok, id, question, rubric"
+
+
+def test_load_golden_set_refuses_a_value_of_the_wrong_type_instead_of_weakening_the_case(tmp_path):
+    # Each of these used to load: a text became its letters, the text "false" became true, and a blank phrase matched everything.
+    base = {"id": "a", "question": "Q?"}
+    problems = [
+        ({"expect_contains": "on its way"}, "Case 1: expect_contains must be a list of texts."),
+        ({"expect_contains": None}, "Case 1: expect_contains must be a list of texts."),
+        ({"expect_contains": ["ok", 5]}, "Case 1: expect_contains must be a list of texts."),
+        ({"expect_contains": {"on its way": 1}}, "Case 1: expect_contains must be a list of texts."),
+        ({"rubric": "R", "expect_tools": "order_status"}, "Case 1: expect_tools must be a list of texts."),
+        ({"rubric": "R", "expect_tools": None}, "Case 1: expect_tools must be a list of texts."),
+        ({"rubric": "R", "expect_tools": [["order_status"]]}, "Case 1: expect_tools must be a list of texts."),
+        ({"expect_contains": [""]}, "Case 1: expect_contains must not hold a blank phrase."),
+        ({"expect_contains": ["fine", "  "]}, "Case 1: expect_contains must not hold a blank phrase."),
+        ({"expect_contains": ["..."]}, "Case 1: expect_contains must not hold a blank phrase."),
+        ({"rubric": "R", "expect_tools": [], "extra_tools_ok": "false"}, "Case 1: extra_tools_ok must be true or false."),
+        ({"rubric": "R", "extra_tools_ok": "true"}, "Case 1: extra_tools_ok must be true or false."),
+        ({"rubric": "R", "extra_tools_ok": 1}, "Case 1: extra_tools_ok must be true or false."),
+        ({"rubric": "R", "extra_tools_ok": None}, "Case 1: extra_tools_ok must be true or false."),
+        ({"expect_exact": "  "}, "Case 1: expect_exact must be a text that is not blank."),
+        ({"expect_exact": ""}, "Case 1: expect_exact must be a text that is not blank."),
+        ({"expect_exact": "!"}, "Case 1: expect_exact must be a text that is not blank."),
+        ({"expect_exact": 7}, "Case 1: expect_exact must be a text that is not blank."),
+        ({"expect_exact": None, "rubric": "R"}, "Case 1: expect_exact must be a text that is not blank."),
+        ({"rubric": "  "}, "Case 1: rubric must be a text that is not blank."),
+        ({"rubric": ["Polite."]}, "Case 1: rubric must be a text that is not blank."),
+        ({"rubric": None, "expect_contains": ["x"]}, "Case 1: rubric must be a text that is not blank."),
+    ]
+    for fields, message in problems:
+        with pytest.raises(ValueError) as error:
+            load_golden_set(write_golden(tmp_path, golden_with(base | fields)))
+        assert str(error.value) == message, fields
+
+
+def test_load_golden_set_refuses_extra_tools_ok_with_an_empty_tool_list_because_it_accepts_any_tools(tmp_path):
+    case = {"id": "a", "question": "Q?", "expect_contains": ["x"], "expect_tools": [], "extra_tools_ok": True}
+    with pytest.raises(ValueError, match="Case 1: extra_tools_ok with an empty expect_tools accepts any tools."):
+        load_golden_set(write_golden(tmp_path, golden_with(case)))
+    # The strict form says "no tool may be called", and a list of tools with extra_tools_ok is a real check.
+    strict = case | {"extra_tools_ok": False}
+    allowed = case | {"id": "b", "expect_tools": ["order_status"]}
+    first, second = load_golden_set(write_golden(tmp_path, golden_with(strict, allowed))).cases
+    assert (first.expect_tools, first.extra_tools_ok) == ((), False)
+    assert (second.expect_tools, second.extra_tools_ok) == (("order_status",), True)
+
+
+def test_extra_tools_ok_without_any_expect_tools_is_allowed_because_it_has_no_effect(tmp_path):
+    case = {"id": "a", "question": "Q?", "expect_contains": ["x"], "extra_tools_ok": True}
+    (loaded,) = load_golden_set(write_golden(tmp_path, golden_with(case))).cases
+    assert loaded.expect_tools is None
+
+
+def test_load_golden_set_keeps_real_values_as_they_were_written(tmp_path):
+    case = {"id": "a", "question": "Q?", "expect_exact": "Done.", "expect_contains": ["x", "y z"], "expect_tools": ["order_status", "return_check"], "extra_tools_ok": True, "rubric": "R"}
+    (loaded,) = load_golden_set(write_golden(tmp_path, golden_with(case))).cases
+    assert loaded == GoldenCase("a", "Q?", "Done.", ("x", "y z"), ("order_status", "return_check"), True, "R")
+    assert loaded.extra_tools_ok is True
+
+
+def test_load_golden_set_scans_every_text_field_and_names_the_field_not_the_value(tmp_path):
+    email = "jo.bloggs@example.com"
+    base = {"id": "a", "question": "Q?", "rubric": "R"}
+    problems = [
+        (base | {"id": email}, "Case 1 holds private data in id: email address."),
+        (base | {"question": f"Q? {email}"}, "Case 1 holds private data in question: email address."),
+        (base | {"expect_tools": [email]}, "Case 1 holds private data in expect_tools: email address."),
+        (base | {"expect_contains": ["fine", email]}, "Case 1 holds private data in expect_contains: email address."),
+        (base | {"rubric": f"Writes to {email}"}, "Case 1 holds private data in rubric: email address."),
+        (base | {"expect_exact": email}, "Case 1 holds private data in expect_exact: email address."),
+    ]
+    for case, message in problems:
+        with pytest.raises(ValueError) as error:
+            load_golden_set(write_golden(tmp_path, golden_with(case)))
+        assert str(error.value) == message, case
+        assert email not in str(error.value)
+    with pytest.raises(ValueError) as error:  # the second case is the one at fault, and the message says so
+        load_golden_set(write_golden(tmp_path, golden_with(base, base | {"id": "b", "question": email})))
+    assert str(error.value) == "Case 2 holds private data in question: email address."
+
+
+def test_load_golden_set_scans_the_description_and_refuses_keys_it_does_not_know(tmp_path):
+    case = {"id": "a", "question": "Q?", "rubric": "R"}
+    ok = {"version": 1, "description": "Made-up questions.", "cases": [case]}
+    assert load_golden_set(write_golden(tmp_path, ok)).cases[0].id == "a"
+    problems = [
+        (ok | {"description": "Ask jo.bloggs@example.com"}, "The golden set's description holds private data: email address."),
+        (ok | {"description": ["a list"]}, "The golden set's description must be text."),
+        (ok | {"notes": "call 07700 900123"}, "The golden set has a key that is not allowed. The keys that are allowed: cases, description, version."),
+    ]
+    for data, message in problems:
+        with pytest.raises(ValueError) as error:
+            load_golden_set(write_golden(tmp_path, data))
+        assert str(error.value) == message, data
+        assert "jo.bloggs" not in str(error.value) and "07700" not in str(error.value)
+
+
+def test_an_unknown_key_and_a_repeated_id_are_reported_by_position_and_never_echo_the_value(tmp_path):
+    odd_key = "jo.bloggs@example.com"
+    with pytest.raises(ValueError) as error:
+        load_golden_set(write_golden(tmp_path, golden_with({"id": "a", "question": "Q?", "rubric": "R", odd_key: 1})))
+    assert odd_key not in str(error.value)
+    assert str(error.value).startswith("Case 1 has a key that is not allowed.")
+    clean = {"id": "same-id", "question": "Q?", "rubric": "R"}
+    with pytest.raises(ValueError) as error:
+        load_golden_set(write_golden(tmp_path, golden_with(clean, clean)))
+    assert str(error.value) == "Case 2 has the same id as an earlier case."
+    assert "same-id" not in str(error.value)
+    # A private id is refused by field, and its value is not repeated either.
+    private_id = "id-" + "AKIA" + "C" * 16
+    with pytest.raises(ValueError) as error:
+        load_golden_set(write_golden(tmp_path, golden_with({"id": private_id, "question": "Q?", "rubric": "R"})))
+    assert str(error.value) == "Case 1 holds private data in id: secret."
+    assert private_id not in str(error.value)
 
 
 def test_a_golden_set_that_is_not_json_raises_the_json_error_and_a_private_value_is_not_repeated(tmp_path):
@@ -510,6 +646,36 @@ def test_a_golden_set_that_is_not_json_raises_the_json_error_and_a_private_value
 # --- Keeping private data out: the scanner -------------------------------------------------------------------------
 
 
+def test_find_sensitive_labels_a_card_number_as_a_card_number_and_not_as_a_phone_number():
+    assert find_sensitive("Pay with 4111 1111 1111 1111 please") == ["card number"]
+    assert find_sensitive("card 4111-1111-1111-1111") == ["card number"]
+    assert find_sensitive("card 4111111111111111") == ["card number"]
+    assert find_sensitive("card 378282246310005") == ["card number"]  # 15 digits, as for some American Express cards
+    assert find_sensitive("card 4111 1111 1111 1111 and call 07700 900123") == ["phone number", "card number"]
+
+
+def test_find_sensitive_does_not_call_a_long_number_that_fails_the_luhn_check_a_card_number():
+    # A long run of digits that is not a card is still flagged, as the nearest kind, so that nothing that was caught before is lost.
+    assert find_sensitive("4111 1111 1111 1112") == ["phone number"]  # 16 digits, one digit wrong
+    assert find_sensitive("1234567890123") == ["phone number"]  # 13 digits that fail the check
+    assert find_sensitive("07700 900123") == ["phone number"]  # 11 digits are too short to be a card
+    assert find_sensitive("4111 1111 11") == ["phone number"]  # ten digits: too short for a card
+
+
+def test_find_sensitive_takes_a_card_number_of_13_to_19_digits_and_no_fewer_or_more():
+    assert find_sensitive("4000000000006") == ["card number"]  # 13 digits, the shortest
+    assert find_sensitive("4000000000000000006") == ["card number"]  # 19 digits, the longest
+    assert find_sensitive("400000000002") == ["phone number"]  # 12 digits that pass the check are too short for a card
+    assert find_sensitive("40000000000000000002") == ["phone number"]  # 20 digits that pass the check are too long
+
+
+def test_luhn_valid_accepts_real_test_card_numbers_and_refuses_a_typo():
+    for digits in ["4111111111111111", "378282246310005", "5555555555554444", "0"]:
+        assert luhn_valid(digits), digits
+    for digits in ["4111111111111112", "4111111111111121", "1234567890123", "1"]:
+        assert not luhn_valid(digits), digits
+
+
 def test_find_sensitive_finds_an_email_address_a_phone_number_and_a_secret():
     assert find_sensitive("Write to jo.bloggs@example.com please") == ["email address"]
     assert find_sensitive("Call 07700 900123 today") == ["phone number"]
@@ -524,6 +690,8 @@ def test_find_sensitive_finds_an_email_address_a_phone_number_and_a_secret():
 def test_find_sensitive_lists_each_kind_once_in_a_fixed_order_and_never_returns_the_text():
     text = "a@example.com b@example.com " + "sk-" + "a" * 24 + " 07700 900123 07700 900456"
     assert find_sensitive(text) == ["email address", "phone number", "secret"]
+    with_card = "a@example.com 07700 900123 pay: 4111111111111111 " + "sk-" + "a" * 24
+    assert find_sensitive(with_card) == ["email address", "phone number", "card number", "secret"]
     assert find_sensitive("Order ord-1001 costs £2499.00 and arrived 12 days ago on 2026-12-20 at 18:30.") == []
     assert find_sensitive("") == []
 
@@ -701,10 +869,29 @@ def test_describe_rate_gives_the_counts_and_a_whole_percentage():
 
 
 def test_check_threshold_fails_below_the_bar_and_says_by_how_much():
-    with pytest.raises(EvalFailedError, match="The pass rate 75% is below the bar of 80%."):
+    with pytest.raises(EvalFailedError, match="The pass rate 75.0% is below the bar of 80.0%."):
         check_threshold(0.75)
-    with pytest.raises(EvalFailedError, match="The pass rate 50% is below the bar of 90%."):
+    with pytest.raises(EvalFailedError, match="The pass rate 50.0% is below the bar of 90.0%."):
         check_threshold(0.5, 0.9)
+
+
+def test_check_threshold_never_says_that_a_rate_is_below_the_same_percentage():
+    # Whole percentages would print 0.795 as "80%" and the bar as "80%".
+    with pytest.raises(EvalFailedError) as error:
+        check_threshold(0.795)
+    assert str(error.value) == "The pass rate 79.5% is below the bar of 80.0%."
+    with pytest.raises(EvalFailedError) as error:
+        check_threshold(0.79996)
+    assert str(error.value) == "The pass rate 79.996% is below the bar of 80.000%."
+    assert percent_pair(0.795, 0.8) == ("79.5%", "80.0%")
+
+
+def test_check_threshold_refuses_a_rate_that_is_not_a_number_or_outside_zero_to_one():
+    for rate in [float("nan"), 1.5, -0.1, 80, float("inf")]:
+        with pytest.raises(ValueError, match="The pass rate must be from 0 to 1."):
+            check_threshold(rate)
+    with pytest.raises(ValueError, match="The bar must be from 0 to 1."):
+        check_threshold(0.5, float("nan"))
 
 
 def test_check_threshold_passes_at_the_bar_and_above_it_and_refuses_a_bar_outside_zero_to_one():
@@ -730,6 +917,18 @@ def test_find_regressions_ignores_a_small_drop_and_an_improvement():
     results = [a_result("a", run, run <= 19) for run in range(1, 21)] + [a_result("b", 1, True), a_result("b", 2, True)]
     assert find_regressions(baseline, results, tolerance=0.1) == []
     assert find_regressions(baseline, results, tolerance=0.01) == ["a"]
+
+
+def test_find_regressions_does_not_count_a_drop_of_exactly_the_tolerance_but_counts_any_more():
+    # 0.25 and 0.75 are exact in binary, so the drop is exactly the tolerance with no rounding noise.
+    def four_runs(passed: int) -> list[RunResult]:
+        return [a_result("a", run, run <= passed) for run in range(1, 5)]
+
+    assert find_regressions({"a": 1.0}, four_runs(3), tolerance=0.25) == []  # a drop of exactly 0.25 is not a regression
+    assert find_regressions({"a": 1.0}, four_runs(2), tolerance=0.25) == ["a"]  # a drop of 0.5 is
+    assert find_regressions({"a": 1.0}, four_runs(3), tolerance=0.2) == ["a"]  # the same drop is more than a tolerance of 0.2
+    assert find_regressions({"a": 0.5}, four_runs(1), tolerance=0.25) == []  # exactly 0.25 from a different baseline
+    assert find_regressions({"a": 0.5}, four_runs(0), tolerance=0.25) == ["a"]
 
 
 def test_find_regressions_counts_a_missing_case_ignores_a_new_one_and_follows_the_baseline_order():
@@ -764,7 +963,7 @@ def test_a_bot_that_guesses_fails_the_bar_and_the_regression_check_names_the_cas
     baseline = {case.id: 1.0 for case in golden.cases}
     results = evaluate(bot_from(GUESSING_SCRIPTS), golden.cases, runs=2, judge=judge_saying(5, 5, 5, 5))
     assert pass_rate(results) == pytest.approx(2 / 12)
-    with pytest.raises(EvalFailedError, match="The pass rate 17% is below the bar of 80%."):
+    with pytest.raises(EvalFailedError, match="The pass rate 16.7% is below the bar of 80.0%."):
         check_threshold(pass_rate(results))
     assert find_regressions(baseline, results) == [
         "where-is-a-shipped-order",
