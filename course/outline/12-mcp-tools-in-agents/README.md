@@ -4,4 +4,4 @@
 
 **You build:** An agent that uses an MCP server's tools.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/12/README.md`](../../exercises/12/README.md).

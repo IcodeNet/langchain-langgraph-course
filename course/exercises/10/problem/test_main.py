@@ -723,6 +723,11 @@ def test_parse_answer_reads_what_a_person_types():
     assert parse_answer("reject Not eligible") == ReviewDecision(action="reject", reason="Not eligible")
 
 
+def test_parse_answer_accepts_leading_zeros_as_the_same_amount():
+    assert parse_answer("edit 00012") == ReviewDecision(action="edit", amount_pence=1200)
+    assert parse_answer("edit 007.50") == ReviewDecision(action="edit", amount_pence=750)
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -730,6 +735,7 @@ def test_parse_answer_reads_what_a_person_types():
         "edit 1.005",  # more than two decimal places is refused and not rounded (a float would give 100 pence)
         "edit 45.505", "edit inf", "edit -inf", "edit nan", "edit Infinity", "edit 1e5", "edit 1e50", "edit 1_0",
         "edit 4.", "edit .5", "edit 4,50", "edit £4.50", "edit 4 5",
+        "edit ٤٥", "edit ٤٥.٥٠", "edit ４５",  # digits of other scripts (Arabic-Indic and full-width) are not amounts
     ],
 )  # fmt: skip
 def test_parse_answer_refuses_anything_else(text):

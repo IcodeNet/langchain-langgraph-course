@@ -254,7 +254,8 @@ def parse_answer(text: str) -> ReviewDecision:
     if word == "edit":
         # Whole pounds, or pounds and one or two digits of pence. A decimal (not a float) turns it into pence exactly, so
         # `edit 1.005` is refused and not rounded to 100 pence, and `inf`, `nan` and `1e5` are not amounts at all.
-        if not re.fullmatch(r"\d+(\.\d{1,2})?", rest.strip()):
+        # `re.ASCII` makes `\d` mean 0 to 9 only; without it, digits of other scripts, such as `edit ٤٥`, would match.
+        if not re.fullmatch(r"\d+(\.\d{1,2})?", rest.strip(), re.ASCII):
             raise ValueError("Type edit and an amount in pounds with at most two decimal places, for example: edit 45.50")
         return ReviewDecision(action="edit", amount_pence=int(Decimal(rest.strip()) * 100))
     if word == "reject":

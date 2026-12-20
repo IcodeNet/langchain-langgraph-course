@@ -476,6 +476,18 @@ def test_the_longest_run_stays_far_inside_the_recursion_limit():
     assert len(steps) == 8  # supervisor, three times (specialist, supervisor), escalate
 
 
+def test_the_longest_run_of_8_steps_needs_a_recursion_limit_of_9():
+    # LangGraph checks the limit once more after the last step, so a run of 8 steps fails with a limit of 8.
+    for limit, passes in ((8, False), (9, True)):
+        graph, *_ = make_graph(*["orders"] * 20)
+        config = {**thread_config("t1"), "recursion_limit": limit}
+        if passes:
+            assert graph.invoke(start_input("q", MUG), config)["status"] == "escalated"
+        else:
+            with pytest.raises(GraphRecursionError):
+                graph.invoke(start_input("q", MUG), config)
+
+
 def test_an_answer_the_supervisor_cannot_read_goes_to_a_person():
     graph, _, _ = make_graph("I am not sure")
     assert ask_support(graph, "t1", "Hello?", MUG) == SupportResult("escalated", ESCALATION_ANSWER, 0)
