@@ -43,6 +43,13 @@
           "steps": [
             "03"
           ]
+        },
+        {
+          "id": "tools-and-tool-calling",
+          "title": "Tools and tool calling",
+          "steps": [
+            "04"
+          ]
         }
       ]
     }
