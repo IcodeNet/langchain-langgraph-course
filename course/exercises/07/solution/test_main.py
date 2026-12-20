@@ -358,6 +358,27 @@ def test_retrieve_min_score_decides_what_counts_as_a_match(store):
     assert len(retrieve(store, GIFT_QUESTION, min_score=one_chunk_score)) == 1
 
 
+def test_the_readme_example_of_a_reworded_question_is_refused_by_the_fake_embeddings(store):
+    # The lesson README says that the word-counting fake finds nothing for a question that shares no word with the
+    # documents, although the meaning is the same as the returns policy. Keep this test and the README in step.
+    assert retrieve(store, "Can I swap this for another one?") == []
+    # A question that does share words ("send", "back") still finds the returns policy.
+    found = retrieve(store, "How do I send an item back?")
+    assert found and found[0].chunk.metadata["source"] == "returns"
+    assert retrieve(store, "send it back")[0].chunk.metadata["source"] == "returns"
+    # The question shares no topic word with the returns policy, and "send" and "back" are topic words in it.
+    returns_words = {w for d in DOCUMENTS if d.id == "returns" for w in BagOfWordsEmbeddings.words(d.page_content)}
+    assert not set(BagOfWordsEmbeddings.words("Can I swap this for another one?")) & returns_words
+    assert {"send", "back"} <= returns_words
+    # It scores below MIN_SCORE against every chunk, which is why the bot refuses.
+    scores = [score for _, score in store.similarity_search_with_score("Can I swap this for another one?", k=50)]
+    assert max(scores) < MIN_SCORE
+
+
+def test_retrieve_refuses_a_question_of_only_small_words_instead_of_failing(store):
+    assert retrieve(store, "Is it?") == []
+
+
 def test_retrieve_k_limits_the_passages(store):
     assert len(retrieve(store, GIFT_QUESTION, k=1)) == 1
     assert len(retrieve(store, GIFT_QUESTION, k=2)) == 2

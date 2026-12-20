@@ -148,6 +148,9 @@ class BagOfWordsEmbeddings(Embeddings):
     `STOPWORDS`, trimmed of a final "ing", "ed" or "s" (so "returns" and "returned" match "return") and hashed with
     CRC-32, which gives the same slot on every run (Python's own `hash` changes from run to run).
 
+    A text with no topic words (such as "Is it?") gets a fixed vector that matches almost nothing, so searching for it
+    finds no passage and does not fail.
+
     `document_batches` and `queries` record what was embedded, so a test can check how the code used the model.
     """
 
@@ -173,8 +176,13 @@ class BagOfWordsEmbeddings(Embeddings):
         return found
 
     def _vector(self, text: str) -> list[float]:
+        found = self.words(text)
+        if not found:
+            # A text with no topic words would be all zeros, and a vector store cannot compare a zero vector
+            # (it divides by the length, which is zero). A constant in slot 0 matches almost nothing instead.
+            return [1.0] + [0.0] * (self.size - 1)
         vector = [0.0] * self.size
-        for word in self.words(text):
+        for word in found:
             vector[zlib.crc32(word.encode()) % self.size] += 1.0
         return vector
 

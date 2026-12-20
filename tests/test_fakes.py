@@ -170,3 +170,24 @@ def test_bag_of_words_records_what_it_embedded_and_rejects_a_zero_size():
     assert embeddings.queries == ["question"]
     with pytest.raises(ValueError, match="size must be at least 1"):
         BagOfWordsEmbeddings(size=0)
+
+
+def test_bag_of_words_gives_a_text_with_no_topic_words_a_non_zero_vector_that_matches_nothing():
+    embeddings = BagOfWordsEmbeddings(size=64)
+    empty = embeddings.embed_query("Is it?")
+    assert len(empty) == 64
+    assert any(empty)
+    assert empty == embeddings.embed_query("the")
+    assert embeddings.embed_query("") == empty
+    assert BagOfWordsEmbeddings(size=1).embed_query("is") == [1.0]
+    other = embeddings.embed_query("refund policy")
+    assert sum(x * y for x, y in zip(empty, other, strict=True)) == 0
+
+
+def test_bag_of_words_can_search_a_store_with_a_question_of_only_stopwords():
+    from langchain_core.vectorstores import InMemoryVectorStore
+
+    store = InMemoryVectorStore(BagOfWordsEmbeddings())
+    store.add_texts(["refund policy"])
+    (_, score), = store.similarity_search_with_score("Is it?", k=1)
+    assert score == 0.0
