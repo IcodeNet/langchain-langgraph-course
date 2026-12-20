@@ -4,4 +4,4 @@
 
 **You build:** A graph with state, nodes and edges.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/08/README.md`](../../exercises/08/README.md).
