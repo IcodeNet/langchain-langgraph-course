@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Structured output",
+  "description": "Turn a customer's free-text message into a checked Python object with a Pydantic model and with_structured_output, and handle the answers that fail validation, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Implement build_messages, make_extractor, extract_ticket and format_ticket in main.py, then run the tests."
+}
