@@ -85,6 +85,13 @@
           "steps": [
             "09"
           ]
+        },
+        {
+          "id": "human-in-the-loop",
+          "title": "Human in the loop",
+          "steps": [
+            "10"
+          ]
         }
       ]
     }

@@ -40,6 +40,24 @@ SAM = "cust-1001"
 KIM = "cust-1002"
 
 
+class BoundedStore(InMemoryStore):
+    """A store that stops a loop that never ends: after `max_searches` calls to `search`, the next one fails the test.
+
+    `forget_customer` repeats a search until it finds nothing. If it deleted the wrong key, the facts would stay, and it
+    would search for ever. With this store the test fails with a clear message instead of hanging.
+    """
+
+    def __init__(self, max_searches=20):
+        super().__init__()
+        self.max_searches = max_searches
+        self.searches = 0
+
+    def search(self, *args, **kwargs):
+        self.searches += 1
+        assert self.searches <= self.max_searches, f"search was called more than {self.max_searches} times: does the loop end?"
+        return super().search(*args, **kwargs)
+
+
 def put_fact(store, customer_id, key, value):
     """Put a fact in the store the way the lesson's code does, without using the lesson's code."""
     store.put((FACTS_ROOT, customer_id), key, {"value": value})
@@ -49,7 +67,7 @@ def make_graph(*replies, memory=True, long_term=True):
     """A chat graph with a scripted model, and the model, saver and store that it uses."""
     model = scripted(*replies)
     saver = InMemorySaver() if memory else None
-    store = InMemoryStore() if long_term else None
+    store = BoundedStore() if long_term else None
     return build_chat_graph(model, saver, store), model, saver, store
 
 
@@ -211,7 +229,7 @@ def test_saved_fact_reads_one_fact_or_none():
 
 
 def test_forget_customer_deletes_the_facts_and_counts_them():
-    store = InMemoryStore()
+    store = BoundedStore()
     put_fact(store, SAM, "name", "Sam")
     put_fact(store, SAM, "delivery", "evening")
     assert forget_customer(store, SAM) == 2
@@ -220,20 +238,21 @@ def test_forget_customer_deletes_the_facts_and_counts_them():
 
 
 def test_forget_customer_leaves_other_customers_alone():
-    store = InMemoryStore()
+    store = BoundedStore()
     put_fact(store, SAM, "name", "Sam")
     put_fact(store, KIM, "name", "Kim")
     forget_customer(store, SAM)
     assert saved_facts(store, KIM) == {"name": "Kim"}
-    assert forget_customer(InMemoryStore(), SAM) == 0
+    assert forget_customer(BoundedStore(), SAM) == 0
 
 
 def test_forget_customer_deletes_more_facts_than_one_search_returns():
-    store = InMemoryStore()
+    store = BoundedStore()
     for number in range(MAX_FACTS + 10):
         put_fact(store, SAM, f"fact-{number:03d}", str(number))
     assert forget_customer(store, SAM) == MAX_FACTS + 10
     assert store.search((FACTS_ROOT, SAM), limit=100) == []
+    assert store.searches <= 4  # 50 facts, then 10, then none left
 
 
 # --- system_prompt_for ----------------------------------------------------------------------------------------
