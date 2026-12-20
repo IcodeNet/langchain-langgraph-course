@@ -47,7 +47,7 @@ Ticket(category="shipping", priority="high", summary="Parcel is late.")  # raise
 
 The `ValidationError` names the field (`category`) and says what was wrong (the value is not one of the allowed ones).
 
-**`with_structured_output()` connects the schema to a model.** Every LangChain chat model has the method `with_structured_output(schema)`, described in the [LangChain reference](https://reference.langchain.com/python/langchain-core/language_models/chat_models/BaseChatModel/with_structured_output). It returns a new runnable, an object you call with `.invoke(...)` like a model, but whose result is a `Ticket` instead of a message.
+**`with_structured_output()` connects the schema to a model.** Every LangChain chat model has the method `with_structured_output(schema)`, but the default version works through `bind_tools`, so a model class without `bind_tools` raises `NotImplementedError` (this is why the course's fake model implements it). The method is described in the [LangChain reference](https://reference.langchain.com/python/langchain-core/language_models/chat_models/BaseChatModel/with_structured_output). It returns a new runnable, an object you call with `.invoke(...)` like a model, but whose result is a `Ticket` instead of a message.
 
 ```python
 extractor = model.with_structured_output(Ticket)
@@ -61,9 +61,9 @@ print(ticket.category, ticket.priority)   # billing high
 |---|---|---|
 | Tool calling (`function_calling`) | The schema is sent as a **tool**, a function the model is allowed to call (lesson 4 covers tools). The model "calls" it, and the arguments of that call are your data. | The default for most chat models, and what the fake model in this course does. |
 | JSON schema (`json_schema`) | The schema is sent as a setting that makes the server produce JSON that fits it. The reply text is that JSON. | The default for `ChatOllama`, which uses Ollama's [structured outputs](https://ollama.com/blog/structured-outputs). |
-| JSON mode (`json_mode`) | The server only promises that the reply is valid JSON, not that it fits your schema, so your prompt must describe the fields. | Models with neither of the others. |
+| JSON mode (`json_mode`) | The server only promises that the reply is valid JSON, not that it fits your schema, so your prompt must describe the fields. | A server that can return valid JSON but accepts neither a schema nor tools. |
 
-Choose one with `with_structured_output(Ticket, method="json_mode")`. If you leave `method` out, LangChain uses the model's default. In every case, the last step is the same: the answer goes into `Ticket(...)`, so Pydantic checks it.
+Choose one with `with_structured_output(Ticket, method="json_mode")`, which works on provider classes such as `ChatOllama`; LangChain's default version ignores `method` and always uses tool calling. If you leave `method` out, LangChain uses the model's default. In every case, the last step is the same: the answer goes into `Ticket(...)`, so Pydantic checks it.
 
 With tool calling, the steps for `model.with_structured_output(Ticket)` are: the model is **bound** to a tool named `Ticket` whose parameters are the schema (`bind_tools`), it is told it must call a tool (`tool_choice="any"`), and a parser takes the arguments of the call and builds a `Ticket` from them. You can read this in `with_structured_output` in `langchain_core/language_models/chat_models.py`.
 

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Tools and tool calling",
+  "description": "Describe Python functions to a model as tools, read the tool calls it asks for, run them and feed the results back in a small loop that stops after a set number of steps and handles tool errors, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Implement make_tools, describe_tools, make_tool_model, run_tool_call and run_tool_loop in main.py, then run the tests."
+}

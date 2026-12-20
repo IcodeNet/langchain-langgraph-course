@@ -4,4 +4,4 @@
 
 **You build:** A model that calls a Python function.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/04/README.md`](../../exercises/04/README.md).
