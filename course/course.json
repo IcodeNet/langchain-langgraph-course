@@ -99,6 +99,13 @@
           "steps": [
             "11"
           ]
+        },
+        {
+          "id": "mcp-tools-in-agents",
+          "title": "MCP tools in agents",
+          "steps": [
+            "12"
+          ]
         }
       ]
     }

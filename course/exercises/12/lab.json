@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "MCP tools in agents",
+  "description": "Start a small MCP server as a child process, load its tools into an agent, give the agent only the tools that it needs, and handle slow servers, failing servers and async code, with tests that need no model and no network.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Write the 11 functions of main.py that connect to the MCP server, choose its tools, build the agent, ask it and handle errors, then run the tests."
+}

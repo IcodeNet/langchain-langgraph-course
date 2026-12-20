@@ -38,9 +38,10 @@ SPECIALISTS = ("orders", "returns")
 # specialists can be asked once, and the third hand-off leaves room for one second look. After that, a person takes over.
 MAX_HOPS = 3
 
-# The recursion limit: the number of steps after which LangGraph stops a run with GraphRecursionError. A step is one round
-# of nodes, and a subgraph counts as one step of the graph that holds it. The longest run here is the supervisor, three
-# rounds of a specialist and the supervisor, and the hand-over to a person: 8 steps. 25 is a safety net that it never reaches.
+# The recursion limit: the number of steps that LangGraph allows before it stops a run with GraphRecursionError. A step is one
+# round of nodes, and a subgraph counts as one step of the graph that holds it. The longest run here is the supervisor, three
+# rounds of a specialist and the supervisor, and the hand-over to a person: 8 steps. That run needs a limit of at least 9 (with
+# 8 it fails, because LangGraph checks the limit once more after the last step). 25 is a safety net that it never reaches.
 RECURSION_LIMIT = 25
 
 SUPERVISOR_PROMPT = (
@@ -49,6 +50,7 @@ SUPERVISOR_PROMPT = (
     "orders, returns or finish. Reply finish when the reports answer the question."
 )
 
+# Demo text for the lesson: the promise of "2 working days" is made up, and a real shop would use its own service level.
 ESCALATION_ANSWER = "I have passed your question to a person in the support team, who replies by email within 2 working days."
 
 

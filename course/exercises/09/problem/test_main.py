@@ -257,8 +257,10 @@ def test_forget_customer_deletes_more_facts_than_one_search_returns():
         put_fact(store, SAM, f"fact-{number:03d}", str(number))
     assert forget_customer(store, SAM) == MAX_FACTS + 10
     assert store.search((FACTS_ROOT, SAM), limit=100) == []
-    # Asking for 50 takes 3 searches (50 facts, then 10, then none left) and asking for 10 takes 7. Both are fine. One search
-    # for each fact would take 61, so 10 allows any way of paging and still catches a search inside a loop over the facts.
+    # Asking for 50 takes 3 searches (50 facts, then 10, then none left) and asking for 10 takes 7. Both are fine. The search
+    # on the line above is counted too. A page size of 8 takes 9 searches and 10 with that one, which is allowed; a page size of 7
+    # takes 11 and fails. One search for each fact would take 62. So a limit of 10 allows any page size of 8 or more and still
+    # catches a search inside a loop over the facts.
     assert store.searches <= 10
 
 
