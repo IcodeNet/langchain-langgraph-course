@@ -76,20 +76,6 @@ Start with the fixed chain. Move to the agent when the bot needs more than one s
 ## Check questions
 
 ```question
-id: what-rag-is
-prompt: What does retrieval-augmented generation (RAG) do?
-options:
-  - It finds the passages of your own documents that match a question and gives them to the model, which answers from them
-  - It trains the model again on your documents so that it remembers them
-  - It makes the model answer faster by keeping its earlier answers
-answer: It finds the passages of your own documents that match a question and gives them to the model, which answers from them
-explanation: >-
-  RAG changes the prompt, not the model. Your code retrieves the best passages for each question and the model answers
-  from them. Because the documents are looked up at question time, editing a document changes the answers at once,
-  with no training. Reusing earlier answers is caching, which is a different technique.
-```
-
-```question
 id: overlap-and-chunk-size
 prompt: A document is cut into chunks of 250 characters with an overlap of 50. What does the overlap do, and what goes wrong with chunks that are far too small?
 answer: The last 50 characters of a chunk (whole words, up to that size) repeat at the start of the next, so a fact that falls on a cut is still whole in one chunk. Chunks that are far too small lose their context, so a passage such as "it costs £3.95" does not say what costs that, and the search has little to match.
