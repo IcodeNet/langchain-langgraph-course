@@ -458,12 +458,12 @@ def _error_message(call: Mapping[str, Any], text: str) -> ToolMessage:
 
 # Make the node that refunds. `make_refund_node(ledger)` returns a function `refund_node(state)`. The ledger is a list that stands for the
 # shop's payment system: the node appends the pair `(order id, amount in pence)` to it, once, and only after every check and after a
-# person has agreed when the amount is large. The node answers EVERY tool call of the last message with a `ToolMessage` (a conversation
-# with a tool call that has no answer is refused by a real model next turn), and returns `{"messages": [<those messages>]}`.
+# person has agreed when the amount is large. The node answers EVERY tool call of the last message with a `ToolMessage` (so that every tool call of
+# the conversation has its answer), and returns `{"messages": [<those messages>]}`.
 # 1. The calls are `state["messages"][-1].tool_calls`. Take the first call named `issue_refund`; answer each other call with
 #    `_error_message(call, "Not run: ask for one refund on its own.")`.
 # 2. Check the arguments with `RefundArgs.model_validate(call["args"])`. A `ValidationError` is answered with `_error_message(call,
-#    "The refund request is not valid: check <the names of the fields at fault, sorted and joined with ", ">.")` (the names are
+#    "The refund request is not valid: check <the names of the fields at fault, sorted and joined with a comma and a space>.")` (the names are
 #    `error["loc"][0]` for each of `error.errors()`; never repeat the value that was given).
 # 3. The order must be the customer's (`ORDERS.get(order_id)` and its `owner` equal to `state["customer_id"]`): otherwise answer with an
 #    error `Unknown order <id>.` using `repr`. The amount must not be more than the order's `total_pence`: otherwise answer with the error

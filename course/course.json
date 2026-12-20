@@ -120,6 +120,13 @@
           "steps": [
             "14"
           ]
+        },
+        {
+          "id": "capstone",
+          "title": "Capstone",
+          "steps": [
+            "15"
+          ]
         }
       ]
     }

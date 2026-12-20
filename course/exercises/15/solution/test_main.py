@@ -21,7 +21,6 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -800,6 +799,8 @@ def test_parse_answer_reads_what_a_person_types_and_counts_pence_exactly():
     assert parse_answer("edit 45.50") == ReviewDecision(action="edit", amount_pence=4550)
     assert parse_answer("edit 45") == ReviewDecision(action="edit", amount_pence=4500)
     assert parse_answer("edit 0.07") == ReviewDecision(action="edit", amount_pence=7)
+    assert parse_answer("edit 19.99") == ReviewDecision(action="edit", amount_pence=1999)  # a float gives 1998
+    assert parse_answer("edit 0.29") == ReviewDecision(action="edit", amount_pence=29)  # a float gives 28
     assert parse_answer("reject Item not eligible") == ReviewDecision(action="reject", reason="Item not eligible")
     assert parse_answer("reject") == ReviewDecision(action="reject")
     for bad in ("approve now", "edit", "edit 1.005", "edit inf", "edit nan", "edit 1e5", "edit -5", "edit £5", "edit 4,5", "edit ٤٥", "maybe", ""):
