@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Human in the loop",
+  "description": "Pause a graph with an interrupt, save the paused run with a checkpointer, and resume it with a person's decision to approve, edit or reject a refund, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Write the helpers, the nodes, the router, the graph and the functions that start and resume a refund in main.py, then run the tests."
+}

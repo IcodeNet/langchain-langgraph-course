@@ -4,4 +4,4 @@
 
 **You build:** Interrupts: the graph pauses for a person and resumes.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/10/README.md`](../../exercises/10/README.md).
