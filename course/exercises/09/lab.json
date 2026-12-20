@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Persistence and memory",
+  "description": "Save a graph's state with a checkpointer so a conversation resumes on the same thread, read and list its checkpoints, and keep facts across conversations in a store, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Write the helpers for facts and threads, the two nodes, the chat graph and the functions that chat and read the checkpoints in main.py, then run the tests."
+}

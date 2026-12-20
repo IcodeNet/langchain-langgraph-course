@@ -30,7 +30,7 @@ START ─► clean ─► classify ─┬─ "delivery" ─► delivery ─┐  
 - A **conditional edge** is an edge that is chosen when the run gets there. You give it a **router**: a function that reads the state and returns a label. The graph turns the label into the next node.
 - To **compile** a graph is to check it and turn it into something that you can run. You build a `StateGraph`, add nodes and edges, and call `compile()`. The result is a `CompiledStateGraph`, the same kind of object that `create_agent` returned in lessons 5 to 7. In fact an agent is a graph: `list(agent.get_graph().nodes)` is `['__start__', 'model', 'tools', '__end__']`, a `model` node and a `tools` node joined by conditional edges that go back and forth.
 
-**Building a graph.** The whole API for this lesson is five kinds of call (the code is `build_support_graph` in the lesson):
+**Building a graph.** The core of the API is five kinds of call (the code is `build_support_graph` in the lesson):
 
 ```python
 import operator

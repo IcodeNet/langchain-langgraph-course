@@ -78,6 +78,13 @@
           "steps": [
             "08"
           ]
+        },
+        {
+          "id": "persistence-and-memory",
+          "title": "Persistence and memory",
+          "steps": [
+            "09"
+          ]
         }
       ]
     }

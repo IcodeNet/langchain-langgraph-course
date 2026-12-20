@@ -4,4 +4,4 @@
 
 **You build:** Checkpoints, resuming a conversation, long-term memory.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/09/README.md`](../../exercises/09/README.md).

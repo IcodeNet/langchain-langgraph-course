@@ -37,8 +37,9 @@ ESCALATION_ANSWER = "I have passed your question to a person in the support team
 MAX_REPLY_CHARS = 120
 MAX_ATTEMPTS = 3
 
-# The most steps that one run of the second graph may take. A step is one round of nodes running. This graph takes at most
-# 7 (three drafts, three checks and the hand-over to a person), so the limit is a safety net that it never reaches.
+# The recursion limit: the number of steps after which LangGraph stops a run with GraphRecursionError. A step is one round
+# of nodes running, and a run of n steps needs a limit of at least n + 1. This graph takes at most 7 steps (three drafts,
+# three checks and the hand-over to a person), so 25 is a safety net that it never reaches.
 RECURSION_LIMIT = 25
 
 DRAFT_SYSTEM_PROMPT = (
