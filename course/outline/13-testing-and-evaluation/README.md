@@ -4,4 +4,4 @@
 
 **You build:** Fake models, a golden set of questions, scoring.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/13/README.md`](../../exercises/13/README.md).

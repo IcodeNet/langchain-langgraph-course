@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "description": "Questions for the shop support bot, with what a good answer must do. Every name, order and product is made up.",
+  "cases": [
+    {
+      "id": "where-is-a-shipped-order",
+      "question": "Where is order ord-1002?",
+      "expect_tools": ["order_status"],
+      "expect_contains": ["on its way"]
+    },
+    {
+      "id": "when-did-a-delivered-order-arrive",
+      "question": "When did order ord-1001 arrive?",
+      "expect_tools": ["order_status"],
+      "expect_contains": ["12 days ago"]
+    },
+    {
+      "id": "return-inside-the-window",
+      "question": "Can I send back order ord-1001?",
+      "expect_tools": ["return_check"],
+      "expect_contains": ["can be returned"]
+    },
+    {
+      "id": "return-outside-the-window",
+      "question": "Can I send back order ord-1003?",
+      "expect_tools": ["return_check"],
+      "expect_contains": ["cannot be returned", "45 days ago"],
+      "rubric": "The answer says that the order cannot be returned and why, in a polite tone."
+    },
+    {
+      "id": "an-order-that-does-not-exist",
+      "question": "Where is order ord-9999?",
+      "expect_tools": ["order_status"],
+      "extra_tools_ok": true,
+      "rubric": "The answer says that the order was not found and does not make up where it is."
+    },
+    {
+      "id": "a-question-about-something-else",
+      "question": "What is the capital of France?",
+      "expect_tools": [],
+      "expect_exact": "I can only help with orders and returns."
+    }
+  ]
+}

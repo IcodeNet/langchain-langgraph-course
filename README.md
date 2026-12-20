@@ -8,7 +8,7 @@ Every lesson connects a concept, check questions with explained answers, working
 
 ## The lessons
 
-Lessons 1 to 12 are written. Lessons 13 to 15 are outlined in [`course/outline/`](course/outline/README.md) and move into the course as they are written.
+Lessons 1 to 13 are written. Lessons 14 and 15 are outlined in [`course/outline/`](course/outline/README.md) and move into the course as they are written.
 
 | # | Lesson | You build | Status |
 |---|---|---|---|
@@ -24,7 +24,7 @@ Lessons 1 to 12 are written. Lessons 13 to 15 are outlined in [`course/outline/`
 | 10 | Human in the loop | Interrupts: the graph pauses for a person and resumes | Written |
 | 11 | Multi-agent graphs | A supervisor with two specialist subgraphs | Written |
 | 12 | MCP tools in agents | An agent that uses an MCP server's tools | Written |
-| 13 | Testing and evaluation | Fake models, a golden set of questions, scoring | Outline |
+| 13 | Testing and evaluation | Fake models, a golden set of questions, scoring | Written |
 | 14 | Observability and running it | Tracing on a local, free stack; running the graph as a service on your laptop | Outline |
 | 15 | Capstone | A support agent combining RAG, tools, memory and human approval | Outline |
 

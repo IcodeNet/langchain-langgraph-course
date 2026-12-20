@@ -38,7 +38,9 @@ ALLOWED_TOOLS = ("lookup_order", "delivery_status")
 # program, and a program can hang, so every run needs its own bound.
 RUN_TIMEOUT_SECONDS = 60
 
-# The recursion limit of the agent (lesson 5): the most steps one question may take. A run with one tool call takes 3 steps.
+# The recursion limit of the agent (lesson 5): the most steps one question may take. Each round of tool calls takes 2 steps (the
+# model, then the tools) and the answer takes 1 more, and LangGraph checks the limit once more after the last step, so 12 leaves
+# room for 5 rounds of tool calls and then an answer: more than any question of this shop needs.
 RECURSION_LIMIT = 12
 
 SYSTEM_PROMPT = (
