@@ -71,6 +71,13 @@
           "steps": [
             "07"
           ]
+        },
+        {
+          "id": "langgraph-basics",
+          "title": "LangGraph basics",
+          "steps": [
+            "08"
+          ]
         }
       ]
     }

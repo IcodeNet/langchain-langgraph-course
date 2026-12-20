@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "LangGraph basics",
+  "description": "Build a graph with LangGraph: a shared state, nodes that change it, normal and conditional edges, a loop with a stop condition, and a stream of the steps, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Write the nodes, the router, the two graphs and the functions that run and stream them in main.py, then run the tests."
+}
