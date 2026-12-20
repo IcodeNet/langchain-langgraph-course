@@ -4,4 +4,4 @@
 
 **You build:** Guardrails: masking personal data, limits, and a human approval before a risky tool.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/06/README.md`](../../exercises/06/README.md).

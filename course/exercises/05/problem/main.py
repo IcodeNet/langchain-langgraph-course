@@ -119,9 +119,11 @@ def tools_used(messages: Sequence[BaseMessage]) -> list[str]:
     raise NotImplementedError("Not implemented: tools_used")
 
 
-# Use `agent.stream(..., config, stream_mode="updates")`, with the same input and config as `ask`. Each item it
+# Use `agent.stream(..., config, stream_mode="updates")`, with the same input and config as `ask`. Each item it gives holds one update, which
+# is one node's new messages. Yield one line for every message, in order:
 # - `model asks: name(args)` for every tool call in an `AIMessage` (for example `model asks: check_stock({'sku': 'MUG-01'})`)
 # - `tool says: text` for a `ToolMessage`
+# - `agent answers: text` for an `AIMessage` that asks for no tool
 # The step limit works as in `ask`: the lines that came before it are still yielded, then `AgentStepLimitError`.
 def stream_steps(agent: CompiledStateGraph, question: str, max_tool_rounds: int = 4) -> Iterator[str]:
     """Run the agent and yield one line for every message that a step adds, as the step finishes."""
