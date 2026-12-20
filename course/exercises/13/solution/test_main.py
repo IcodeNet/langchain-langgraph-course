@@ -669,6 +669,15 @@ def test_find_sensitive_takes_a_card_number_of_13_to_19_digits_and_no_fewer_or_m
     assert find_sensitive("40000000000000000002") == ["phone number"]  # 20 digits that pass the check are too long
 
 
+def test_find_sensitive_does_not_flag_a_run_of_nine_digits_because_ten_is_the_shortest_that_it_looks_for():
+    # The README lists a nine-digit identity number among the things that the scanner misses. This test pins the boundary: nine digits
+    # are not flagged, and ten are (above).
+    assert find_sensitive("Reference 123456789 is ready") == []
+    assert find_sensitive("4111 1111 1") == []
+    assert find_sensitive("123-45-6789") == []
+    assert find_sensitive("1234567890") == ["phone number"]
+
+
 def test_luhn_valid_accepts_real_test_card_numbers_and_refuses_a_typo():
     for digits in ["4111111111111111", "378282246310005", "5555555555554444", "0"]:
         assert luhn_valid(digits), digits
