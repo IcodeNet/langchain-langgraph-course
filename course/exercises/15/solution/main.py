@@ -765,7 +765,7 @@ RUNS_PER_CASE = 3
 MIN_PASS_RATE = 0.8
 
 # The floor for each case: the share of its own runs that must pass. Without it, a bot that fails one case every time still clears the bar
-# of 0.8 (15 of 18 runs). 0.5 means more than half, so with three runs a case must pass at least two. It is made up as well.
+# of 0.8 (15 of 18 runs). 0.5 means at least half, so with three runs a case must pass at least two. It is made up as well.
 MIN_CASE_PASS_RATE = 0.5
 
 

@@ -16,7 +16,7 @@ There is no hands-on in this step. `notes.md` is yours to fill in.
 
 - **The problem.** A conversation is more than one string: the model needs to know which text is an instruction and which is the customer's, and a long answer should appear as it is written.
 - **Our approach.** System and human messages, a `ChatPromptTemplate` filled with values, and `.stream()` to show the answer chunk by chunk.
-- **In production?** Prompts are kept in version control and tested like code, a customer's text is never pasted into the system message, and a streamed answer is sent to a browser with server-sent events (step 1.14).
+- **In production?** Prompts are kept in version control and tested like code, a customer's text is never pasted into the system message, and a streamed answer is sent to a browser with server-sent events, a way for a server to keep sending text to a browser over one open connection (step 1.14).
 
 ### 1.3 · Structured output
 

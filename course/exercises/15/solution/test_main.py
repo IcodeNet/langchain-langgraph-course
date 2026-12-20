@@ -1030,7 +1030,7 @@ def test_check_each_case_fails_a_case_that_fails_most_of_its_runs_even_when_the_
     check_threshold(pass_rate(results))
     with pytest.raises(EvalFailedError, match="These cases pass less often than 50% of their runs: greeting."):
         check_each_case(results)
-    check_each_case([r for case in GOLDEN_CASES for r in runs(case.id, 2)])  # two of three is more than half
+    check_each_case([r for case in GOLDEN_CASES for r in runs(case.id, 2)])  # two of three is at least half
     with pytest.raises(EvalFailedError, match="of their runs: a, b."):
         check_each_case(runs("a", 1) + runs("ok", 3) + runs("b", 0))
 
