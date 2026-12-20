@@ -437,6 +437,31 @@ def test_make_support_agent_uses_the_extra_middleware():
     assert seen == [1]
 
 
+def test_the_extra_middleware_comes_before_the_audit_log():
+    events = []
+
+    class Spy(AgentMiddleware):
+        def before_model(self, state, runtime):
+            events.append("spy")
+
+    class NotingAuditLog(AuditLog):
+        def before_model(self, state, runtime):
+            events.append("audit log")
+            return super().before_model(state, runtime)
+
+    _, _, agent = agent_for("Hello!", audit=NotingAuditLog(), extra_middleware=[Spy()])
+    run(agent, "Hello")
+    assert events == ["spy", "audit log"]
+
+
+def test_the_limits_come_before_the_audit_log_so_a_stopped_run_is_not_logged_as_a_model_call():
+    log = AuditLog()
+    model, _, agent = agent_for(stock_call(), "Never reached.", audit=log, max_model_calls=1)
+    run(agent, "How many mugs?")
+    assert len(model.calls) == 1
+    assert [line for line in log.lines if line.startswith("model call")] == ["model call, messages so far: 1"]
+
+
 def test_the_privacy_middleware_is_first_so_that_later_middleware_see_masked_text():
     seen = []
 

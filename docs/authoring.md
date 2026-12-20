@@ -37,6 +37,7 @@ Learners see step numbers within each module (`0.1`, `1.1`): the number at the s
    - `README.md`: `# <title>`, then `## Concept`, `## Theory`, `## Check questions` (3–5 `question` blocks), `## Hands-on` and `## Recap and next`.
    - `problem/main.py`: every function to write raises `NotImplementedError("Not implemented: <name>")`.
    - `problem/test_main.py`: pytest tests that are the specification. They import the fake chat model with `from course_support.fakes import scripted` and never call a real model.
+   - `problem/pytest.ini` and `solution/pytest.ini`: `addopts = --tb=short`, so that the output of the unfinished starter stays short. New lessons use this per-folder `pytest.ini` approach. Lesson 5 hides starter tracebacks with `__tracebackhide__` lines instead, and stays as it is.
    - `solution/`: the same files, with a passing `main.py`. The tests are identical to `problem/`.
 2. Move the lesson's folder out of `course/outline/`, list the step in its module in `course/course.json`, in ascending ID order, before the module's recap, and update the README's lesson table.
 3. Check questions are fenced `question` blocks of YAML (`prompt`, optional `options`, `answer`, `explanation`, optional `id`). Quote a value that contains `: `, or rephrase it. Prefer the option text as the `answer`, and give each question a stable `id`.
