@@ -64,14 +64,20 @@ MAX_MESSAGE_CHARS = 500
 THREAD_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 # The most seconds that one question may take, from the request arriving to the answer ending. A model can hang, and a request
-# that never ends holds its thread's lock and a worker for ever.
+# that never ends holds its thread's lock and a worker for ever. 30 seconds is longer than a small local model needs for a short
+# answer, and short enough that a person has not given up waiting.
 REQUEST_TIMEOUT_SECONDS = 30
 
-# The recursion limit of the agent (lesson 5): the most steps one question may take.
+# The recursion limit of the agent (lesson 5): the most steps one question may take. The longest normal question here (a model call, a
+# tool, a model call, a second tool and a final model call) takes 5 steps, and each further round of tools adds 2, so 12 allows five
+# rounds of tools and still stops a loop quickly.
 RECURSION_LIMIT = 12
 
 # Settings for the server program itself: how many connections it accepts at once (more get "503 Service Unavailable"), how many
 # seconds it keeps an idle connection open, and how many seconds it waits for running requests when it is told to stop.
+# 20 connections is plenty for one laptop and keeps a flood of connections from using up its memory. 3 seconds is long enough to reuse a
+# connection for the next question, and short enough not to hold a slot for an idle one (uvicorn's own default is 5). 10 seconds
+# lets a question that is half way through finish, and does not make Ctrl+C feel stuck.
 MAX_CONNECTIONS = 20
 KEEP_ALIVE_SECONDS = 3
 SHUTDOWN_SECONDS = 10
@@ -84,6 +90,13 @@ MAX_TRACE_DEPTH = 6
 
 # What replaces a value that must not be written down.
 REDACTED = "[redacted]"
+
+# The keys of a record that hold ids that this lesson made, and the shape of a standard UUID (eight, four, four, four and twelve
+# hexadecimal digits, joined by hyphens). A UUID can start with two groups of digits, such as `94857231-9126-4bc7-...`, and the pattern
+# for long numbers would cut it up. A UUID holds only the digits 0 to 9 and the letters a to f, so it cannot hold a secret, and the
+# trace id that the service gives to the client has to be the one in the file.
+ID_KEYS = frozenset({"run_id", "parent_run_id", "trace_id"})
+UUID_SHAPE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 
 # The words that make a dictionary key a secret: the key is split into words ("api_key", "apiKey" and "x-api-key" all hold
 # the word "key"), and a value whose key holds any of these words is replaced. "tokens" is not "token", so a count such as
@@ -234,7 +247,9 @@ def is_secret_key(key: str) -> bool:
 # - text goes through `redact_text` FIRST and is cut to `MAX_TRACE_TEXT` characters AFTER, with `…` added when it was cut. (Cut
 #   first and a secret cut in half no longer matches its pattern, and half of it is written down.);
 # - a dictionary becomes a new dictionary with text keys: each key goes through `redact_text`, and a value whose key
-#   `is_secret_key` becomes `REDACTED` without being looked at. It keeps at most `MAX_TRACE_ITEMS` items;
+#   `is_secret_key` becomes `REDACTED` without being looked at. It keeps at most `MAX_TRACE_ITEMS` items. The one exception is an id: a
+#   value whose key is in `ID_KEYS` and whose text is exactly in `UUID_SHAPE` is kept as it is, so that a run id such as
+#   `94857231-9126-4bc7-8a3e-0123456789ab` is not cut up as a long number. Any other value of those keys is made safe like text;
 # - a list or tuple becomes a list of its first `MAX_TRACE_ITEMS` items, each made safe;
 # - anything else becomes text with `str(value)`, made safe like any text.
 # `depth` counts the levels so far. At `MAX_TRACE_DEPTH` a dictionary, list or tuple is not looked into: return `"[too deep]"`.
@@ -249,7 +264,7 @@ def redact_value(value: Any, depth: int = 0) -> Any:
         if depth >= MAX_TRACE_DEPTH:
             return "[too deep]"
         return {
-            redact_text(str(key)): REDACTED if is_secret_key(str(key)) else redact_value(item, depth + 1)
+            redact_text(str(key)): _safe_item(str(key), item, depth)
             for key, item in list(value.items())[:MAX_TRACE_ITEMS]
         }
     if isinstance(value, list | tuple):
@@ -258,6 +273,14 @@ def redact_value(value: Any, depth: int = 0) -> Any:
         return [redact_value(item, depth + 1) for item in value[:MAX_TRACE_ITEMS]]
     text = redact_text(value if isinstance(value, str) else str(value))
     return text if len(text) <= MAX_TRACE_TEXT else text[:MAX_TRACE_TEXT] + "…"
+
+
+def _safe_item(key: str, item: Any, depth: int) -> Any:
+    if is_secret_key(key):
+        return REDACTED
+    if key in ID_KEYS and isinstance(item, str) and UUID_SHAPE.fullmatch(item):
+        return item
+    return redact_value(item, depth + 1)
 
 
 # --- Part 2: tracing -----------------------------------------------------------------------------------------------

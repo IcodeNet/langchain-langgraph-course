@@ -5,7 +5,7 @@ Build **LangChain and LangGraph: build LLM apps and agents in Python** as an Ico
 
 ## Source of truth
 - This file holds durable repository rules, not chat history.
-- `README.md` states what the course is and how to run it; `course/course.json` defines its modules and step order; each lesson (`course/exercises/<NN>/README.md`) defines a step's scope; `course/outline/` holds the 15 planned lessons with their learning goals.
+- `README.md` states what the course is and how to run it; `course/course.json` defines its modules and step order; each lesson (`course/exercises/<NN>/README.md`) defines a step's scope; `course/outline/` holds the title, learning goal and status of each of the 15 lessons, and each stub links to its written lesson.
 - `docs/authoring.md` is the authoring guide; `docs/learner-review-rubric.md` is the review a course passes before it is listed.
 - Do not invent decisions. When instructions conflict, ask rather than silently changing scope.
 
@@ -23,7 +23,7 @@ Build **LangChain and LangGraph: build LLM apps and agents in Python** as an Ico
 - The Python code of the course lives at the repository root: `pyproject.toml` pins the direct dependencies exactly, `requirements.lock` pins everything (regenerate it with `uv pip compile pyproject.toml --universal --python-version 3.11 -o requirements.lock`), and `src/course_support/` is the package the lessons' tests import. `tests/` holds the repository's own tests.
 - Modules are listed in `course/course.json`. Each module is a block of two-digit step IDs and ends with exactly one recap step. Lesson N keeps ID `N`; recap steps take the free IDs from `16`, listed last in their module. A module gets its recap when its last lesson is written.
 - Each step folder holds `lab.json` (`"runtime": "python"`, `"entry": "main.py"`), `README.md`, `problem/` (failing starter and tests) and `solution/` (passing). The test files are identical in both. Step logic stays inside its step. A step's tests are named `test_*.py`.
-- A lesson not yet written lives in `course/outline/NN-slug/README.md` with its title, learning goal and "To be written". Writing the lesson moves it into `course/exercises/NN/` and `course.json`, and updates the README's lesson table.
+- Each lesson has a stub in `course/outline/NN-slug/README.md` with its title, learning goal and status: "To be written" until the lesson exists. Writing the lesson adds it to `course/exercises/NN/` and `course.json`, sets the stub to "Written" with a link to the lesson, and updates the README's lesson table.
 - Dependencies are exact versions in `pyproject.toml`. Check the versions on PyPI before each lesson that needs a new package, and update `requirements.lock` in the same PR.
 
 ## Lab lifecycle

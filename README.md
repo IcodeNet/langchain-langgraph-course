@@ -2,13 +2,13 @@
 
 A hands-on course for developers who write Python and want to build programs that use a large language model (LLM, a program that writes text when you give it text). It teaches **LangChain 1.x**, a library that gives every model the same interface and builds agents, and **LangGraph 1.x**, a library that runs agents as graphs that can pause, save their state and resume.
 
-Every lesson connects a concept, check questions with explained answers, working code and automated tests, in [Icode Workshop](https://github.com/IcodeNet/Icode-workshop), the course engine. You run the course on your own computer or in a GitHub codespace.
+The 15 lessons build from a first model call to a capstone: a support agent that combines retrieval, tools, memory and human approval. Every lesson connects a concept, check questions with explained answers, working code and automated tests, in [Icode Workshop](https://github.com/IcodeNet/Icode-workshop), the course engine. You run the course on your own computer or in a GitHub codespace.
 
 **Free to run.** The lessons use a free model on your own computer through [Ollama](https://ollama.com/download). The tests use fake models that return answers written in advance, so they need no model, no API key and no network. A paid provider is optional, always labelled with its cost, and never needed to finish the course.
 
 ## The lessons
 
-Lessons 1 to 14 are written. Lesson 15 is outlined in [`course/outline/`](course/outline/README.md) and moves into the course when it is written.
+All 15 lessons are written. The outline, with each lesson's learning goal, is kept in [`course/outline/`](course/outline/README.md).
 
 | # | Lesson | You build | Status |
 |---|---|---|---|
@@ -26,7 +26,9 @@ Lessons 1 to 14 are written. Lesson 15 is outlined in [`course/outline/`](course
 | 12 | MCP tools in agents | An agent that uses an MCP server's tools | Written |
 | 13 | Testing and evaluation | Fake models, a golden set of questions, scoring | Written |
 | 14 | Observability and running it | Tracing on a local, free stack; running the graph as a service on your laptop | Written |
-| 15 | Capstone | A support agent combining RAG, tools, memory and human approval | Outline |
+| 15 | Capstone | A support agent combining RAG, tools, memory and human approval | Written |
+
+Module 1 ends with a recap step, [Recap: what we learned](course/exercises/16/README.md), which goes back over what each of the 15 lessons solved and what changes in production. It has no hands-on.
 
 RAG is retrieval-augmented generation: answering from your own documents. MCP is the Model Context Protocol, a standard way to plug tools into an agent.
 

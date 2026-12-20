@@ -4,4 +4,4 @@
 
 **You build:** A support agent combining RAG, tools, memory and human approval.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/15/README.md`](../../exercises/15/README.md).

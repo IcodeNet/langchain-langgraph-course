@@ -406,6 +406,8 @@ def test_redact_text_finds_keys_that_letters_run_into_more_kinds_of_key_and_logi
         '{"password": "two words", "id": 1}': ("credential", "words"),
         f"my password is {PASSWORD}": ("credential", PASSWORD),
         f"The Token IS {PASSWORD}": ("credential", PASSWORD),
+        "authorization: bearer " + "abcdef0123456789" * 2: ("bearer token", "abcdef0123"),
+        "BEARER " + "abcdef0123456789" * 2: ("bearer token", "abcdef0123"),
     }
     for text, (label, secret) in cases.items():
         result = redact_text(text)
@@ -441,6 +443,7 @@ def test_redact_text_has_the_holes_and_the_false_positives_that_the_lesson_names
     assert redact_value(4111111111111111.0) == 4111111111111111.0  # only whole numbers are checked
     assert redact_text("disk-usage-report-weekly-summary") == "di[redacted: api key]"  # a harmless word that ends in `sk`
     assert redact_text("the password is incorrect") == "the [redacted: credential]"
+    assert redact_text("Order 1234567890 has shipped") == "Order [redacted: long number] has shipped"  # a ten-digit order number
 
 
 def test_is_secret_key_splits_a_key_into_words():
@@ -511,6 +514,49 @@ def test_redact_value_stops_at_the_depth_limit_and_turns_other_objects_into_safe
     json.dumps(result)
     assert result["thing"] == "thing for [redacted: email address]"
     assert result["id"] == "a1b2c3d4-e5f6-4a8b-9c0d-e1f2a3b4c5d6"
+
+
+def test_id_keys_keep_a_uuid_and_nothing_else():
+    """A UUID that starts with two groups of digits looks like a long number to the pattern, so the id keys keep a value in the shape of a UUID."""
+    digits_first = "94857231-9126-4bc7-8a3e-0123456789ab"
+    assert redact_text(digits_first).startswith("[redacted: long number]")  # the pattern alone would cut it up
+    record = {"trace_id": digits_first, "run_id": digits_first.upper(), "parent_run_id": digits_first, "name": digits_first}
+    result = redact_value(record)
+    assert result["trace_id"] == digits_first
+    assert result["run_id"] == digits_first.upper()
+    assert result["parent_run_id"] == digits_first
+    assert result["name"].startswith("[redacted: long number]")  # only the id keys keep it
+    for odd in (EMAIL, "94857231-9126", digits_first + " " + API_KEY, "94857231-9126-4bc7-8a3e-0123456789abc", 1234567890123):
+        assert redact_value({"run_id": odd})["run_id"] != odd, odd
+    assert redact_value({"run_id": None, "trace_id": "trace-1"}) == {"run_id": None, "trace_id": "trace-1"}
+
+
+def test_run_ids_survive_the_file(tmp_path):
+    """About 1 random UUID in 85 starts with two groups of digits. Every one of them, and every other one, comes back from the file whole."""
+    import random
+
+    rng = random.Random(14)
+    ids = [str(uuid.UUID(int=rng.getrandbits(128), version=4)) for _ in range(2000)]
+    ids += [f"{rng.randrange(10**8):08d}-{rng.randrange(10**4):04d}-4{rng.randrange(10**3):03d}-8{rng.randrange(10**3):03d}-{rng.randrange(10**12):012d}" for _ in range(200)]
+    writer = TraceWriter(tmp_path / "ids.jsonl")
+    for number, run_id in enumerate(ids):
+        writer.write(a_record(run_id, parent=ids[number - 1]) | {"trace_id": run_id})
+    records = read_trace(tmp_path / "ids.jsonl")
+    assert [record["run_id"] for record in records] == ids
+    assert [record["parent_run_id"] for record in records] == [ids[number - 1] for number in range(len(ids))]
+    assert [record["trace_id"] for record in records] == ids
+
+
+def test_reply_trace_id_is_in_the_file(tmp_path, make_client, monkeypatch):
+    digits_first = uuid.UUID("94857231-9126-4bc7-8a3e-0123456789ab")
+    monkeypatch.setattr(lesson_main, "uuid", type("FixedUuid", (), {"uuid4": staticmethod(lambda: digits_first), "UUID": uuid.UUID, "uuid5": uuid.uuid5, "NAMESPACE_DNS": uuid.NAMESPACE_DNS}))
+    app, _, path = a_app(tmp_path, "It is on its way.")
+    body = post_chat(make_client(app)).json()
+    assert body["trace_id"] == str(digits_first)
+    records = read_trace(path)
+    assert {record["trace_id"] for record in records} == {str(digits_first)}
+    assert next(record for record in records if record["parent_run_id"] is None)["run_id"] == str(digits_first)
+    assert str(digits_first) in path.read_text()
 
 
 # --- The recorder, one hook at a time ----------------------------------------------------------------------------------
@@ -1303,7 +1349,7 @@ def test_a_body_that_is_not_declared_as_json_gets_415_even_when_it_holds_valid_j
 def test_a_request_from_a_page_on_another_site_is_refused_with_403_and_one_from_this_computer_or_with_no_origin_works(tmp_path, make_client):
     app, model, path = a_app(tmp_path, "unused")
     client = make_client(app)
-    evil = ["https://evil.example", "http://localhost.evil.com", "http://127.0.0.1.evil.com", "null", "file://", "ftp://localhost", "http://[::1", "", "http://192.168.1.20:8000", "http://10.0.0.5", "http://0.0.0.0:8000"]
+    evil = ["https://evil.example", "http://localhost.evil.com", "http://127.0.0.1.evil.com", "null", "file://", "ftp://localhost", "http://[::1", "", "http://192.168.1.20:8000", "http://10.0.0.5", "http://0.0.0.0:8000", "http://127.1", "http://2130706433"]
     for origin in evil:
         for path_ in ("/chat", "/chat/stream"):
             response = client.post(path_, json={"thread_id": "t1", "message": "hi"}, headers={"Origin": origin})

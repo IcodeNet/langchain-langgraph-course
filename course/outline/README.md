@@ -1,6 +1,6 @@
 # Course outline
 
-The 15 lessons of the course. A lesson moves from here into `course/exercises/<NN>/` and into `course/course.json` when it is written, with its check questions, starter, tests and solution.
+The 15 lessons of the course, with their learning goals. All 15 are written: each lesson lives in `course/exercises/<NN>/` and in `course/course.json`, with its check questions, starter, tests and solution, and its stub here points to it.
 
 | # | Lesson | You build |
 |---|---|---|
