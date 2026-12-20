@@ -64,6 +64,13 @@
           "steps": [
             "06"
           ]
+        },
+        {
+          "id": "retrieval-and-rag",
+          "title": "Retrieval and RAG",
+          "steps": [
+            "07"
+          ]
         }
       ]
     }

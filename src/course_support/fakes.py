@@ -11,10 +11,13 @@ LangChain ships `GenericFakeChatModel` and `FakeMessagesListChatModel`, but neit
 from __future__ import annotations
 
 import json
+import re
+import zlib
 from collections.abc import Iterator, Sequence
 from typing import Any
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
@@ -127,3 +130,58 @@ def scripted(*replies: Reply) -> ScriptedChatModel:
     'Hello!'
     """
     return ScriptedChatModel(replies=list(replies))
+
+
+# Words that carry no topic. Dropping them keeps "the" and "to" from making two unrelated texts look alike.
+STOPWORDS = frozenset(
+    "a an and are as at be by can do does for from has have how i if in is it its my of on or so that the then there "
+    "this to was we what when where which who will with you your".split()
+)
+
+
+class BagOfWordsEmbeddings(Embeddings):
+    """Embeddings for tests: each word of a text adds one to a slot of a fixed-size list of numbers.
+
+    A real embedding model reads meaning, so "send it back" lands near "return". This one reads only the words: two
+    texts are close when they share words. That is crude, but it is the same every run, needs no network and no
+    numpy, and a test can predict which text a question will match. The word list is lower-cased, stripped of
+    `STOPWORDS`, trimmed of a final "ing", "ed" or "s" (so "returns" and "returned" match "return") and hashed with
+    CRC-32, which gives the same slot on every run (Python's own `hash` changes from run to run).
+
+    `document_batches` and `queries` record what was embedded, so a test can check how the code used the model.
+    """
+
+    def __init__(self, size: int = 4096) -> None:
+        if size < 1:
+            raise ValueError("size must be at least 1.")
+        self.size = size
+        self.document_batches: list[list[str]] = []
+        self.queries: list[str] = []
+
+    @staticmethod
+    def words(text: str) -> list[str]:
+        """The topic words of a text, lower-cased and trimmed: `words("Returns are refunded")` is `["return", "refund"]`."""
+        found = []
+        for word in re.findall(r"[a-z0-9]+", text.lower()):
+            if word in STOPWORDS:
+                continue
+            for suffix in ("ing", "ed", "s"):
+                if word.endswith(suffix) and not word.endswith("ss") and len(word) - len(suffix) >= 3:
+                    word = word[: -len(suffix)]
+                    break
+            found.append(word)
+        return found
+
+    def _vector(self, text: str) -> list[float]:
+        vector = [0.0] * self.size
+        for word in self.words(text):
+            vector[zlib.crc32(word.encode()) % self.size] += 1.0
+        return vector
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.document_batches.append(list(texts))
+        return [self._vector(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        self.queries.append(text)
+        return self._vector(text)

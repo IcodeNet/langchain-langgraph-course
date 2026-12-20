@@ -6,7 +6,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 from pydantic import BaseModel, ValidationError
 
-from fakes import ScriptedChatModel, scripted, tool_call_message
+from fakes import BagOfWordsEmbeddings, ScriptedChatModel, scripted, tool_call_message
 
 
 def test_returns_the_scripted_replies_in_order_and_records_the_calls():
@@ -133,3 +133,40 @@ def test_with_structured_output_returns_none_when_the_reply_has_no_tool_call():
         y: int
 
     assert scripted("It is over there.").with_structured_output(Point).invoke("Where?") is None
+
+
+def test_bag_of_words_gives_the_same_vector_every_time_and_counts_words():
+    embeddings = BagOfWordsEmbeddings(size=64)
+    first = embeddings.embed_query("delivery delivery refund")
+    assert first == embeddings.embed_query("delivery delivery refund")
+    assert len(first) == 64
+    assert sorted(value for value in first if value) == [1.0, 2.0]
+
+
+def test_bag_of_words_drops_stopwords_and_trims_endings():
+    assert BagOfWordsEmbeddings.words("How do I return the items?") == ["return", "item"]
+    assert BagOfWordsEmbeddings.words("Returned, returning and returns") == ["return", "return", "return"]
+    assert BagOfWordsEmbeddings.words("glass") == ["glass"]
+    assert BagOfWordsEmbeddings.words("is") == []
+    assert BagOfWordsEmbeddings.words("bed") == ["bed"]
+
+
+def test_bag_of_words_texts_that_share_words_are_closer_than_texts_that_do_not():
+    embeddings = BagOfWordsEmbeddings()
+    question, near, far = embeddings.embed_documents(["refund policy", "refund within thirty days", "opening hours"])
+
+    def dot(a, b):
+        return sum(x * y for x, y in zip(a, b, strict=True))
+
+    assert dot(question, near) > 0
+    assert dot(question, far) == 0
+
+
+def test_bag_of_words_records_what_it_embedded_and_rejects_a_zero_size():
+    embeddings = BagOfWordsEmbeddings()
+    embeddings.embed_documents(["a one", "b two"])
+    embeddings.embed_query("question")
+    assert embeddings.document_batches == [["a one", "b two"]]
+    assert embeddings.queries == ["question"]
+    with pytest.raises(ValueError, match="size must be at least 1"):
+        BagOfWordsEmbeddings(size=0)

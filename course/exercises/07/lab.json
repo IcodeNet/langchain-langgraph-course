@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Retrieval and RAG",
+  "description": "Answer questions from your own documents: split them into chunks, embed and search them, give the best passages to the model, cite the sources and refuse when nothing matches, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Write the splitter, the vector store, the retrieval functions, the fixed chain and the search-tool agent in main.py, then run the tests."
+}
