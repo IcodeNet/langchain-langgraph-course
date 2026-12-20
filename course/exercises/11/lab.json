@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Multi-agent graphs",
+  "description": "Split a support bot into a supervisor and two specialists that are subgraphs, pass state in and out of them, hand work over with Command, stop the hand-offs with a counter, and stream the steps inside the specialists, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Write the two specialist subgraphs, the wrapper, the supervisor, the support graph and the functions that run and stream it in main.py, then run the tests."
+}

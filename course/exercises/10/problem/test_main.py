@@ -133,6 +133,10 @@ def test_a_review_decision_accepts_the_three_actions():
         {"action": "edit", "amount_pence": 0},
         {"action": "edit", "amount_pence": -5},
         {"action": "edit", "amount_pence": "lots"},
+        {"action": "edit", "amount_pence": True},  # True is 1 to Python, and would refund 1 penny
+        {"action": "edit", "amount_pence": "4500"},  # text is not converted
+        {"action": "edit", "amount_pence": 4500.0},  # neither is a float
+        {"action": "approve", "amount_pence": True},
         {"action": "approve", "amout_pence": 100},
         {},
     ],
@@ -385,6 +389,15 @@ def test_edit_pays_the_amount_that_the_person_chose():
     assert result.message == f"Your refund of £45.00 for order {BIG} has been issued."
     assert ledger == [(BIG, 4500)]
     assert graph.get_state(thread_config("t1")).values["decision"] == "edit"
+
+
+def test_an_approve_or_a_reject_ignores_a_stray_amount_and_pays_the_whole_order_or_nothing():
+    graph, _, _, ledger = paused("t1")
+    assert decide(graph, "t1", {"action": "approve", "amount_pence": 100}).status == "refunded"
+    assert ledger == [(BIG, 8950)]  # the amount in an approve is not used
+    graph, _, _, ledger = paused("t2")
+    assert decide(graph, "t2", {"action": "reject", "amount_pence": 100}).status == "declined"
+    assert ledger == []
 
 
 def test_reject_pays_nothing_and_gives_the_reason_to_the_customer():
@@ -702,11 +715,23 @@ def test_parse_answer_reads_what_a_person_types():
     assert parse_answer("  Approve ") == ReviewDecision(action="approve")
     assert parse_answer("edit 45.50") == ReviewDecision(action="edit", amount_pence=4550)
     assert parse_answer("edit 19.99") == ReviewDecision(action="edit", amount_pence=1999)
+    assert parse_answer("edit 45") == ReviewDecision(action="edit", amount_pence=4500)
+    assert parse_answer("edit 45.5") == ReviewDecision(action="edit", amount_pence=4550)
+    assert parse_answer("edit 0.07") == ReviewDecision(action="edit", amount_pence=7)
+    assert parse_answer("edit 8.20") == ReviewDecision(action="edit", amount_pence=820)
     assert parse_answer("reject") == ReviewDecision(action="reject")
     assert parse_answer("reject Not eligible") == ReviewDecision(action="reject", reason="Not eligible")
 
 
-@pytest.mark.parametrize("text", ["", "yes", "approve now", "edit", "edit lots", "edit -3", "edit 0"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "", "yes", "approve now", "edit", "edit lots", "edit -3", "edit 0", "edit 0.00",
+        "edit 1.005",  # more than two decimal places is refused and not rounded (a float would give 100 pence)
+        "edit 45.505", "edit inf", "edit -inf", "edit nan", "edit Infinity", "edit 1e5", "edit 1e50", "edit 1_0",
+        "edit 4.", "edit .5", "edit 4,50", "edit £4.50", "edit 4 5",
+    ],
+)  # fmt: skip
 def test_parse_answer_refuses_anything_else(text):
     with pytest.raises(ValueError):
-        parse_answer(text)
+        parse_answer(text)  # a ValueError, never an OverflowError

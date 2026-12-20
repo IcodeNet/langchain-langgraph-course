@@ -4,4 +4,4 @@
 
 **You build:** A supervisor with two specialist subgraphs.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/11/README.md`](../../exercises/11/README.md).

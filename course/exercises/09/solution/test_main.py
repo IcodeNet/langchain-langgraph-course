@@ -45,6 +45,11 @@ class BoundedStore(InMemoryStore):
 
     `forget_customer` repeats a search until it finds nothing. If it deleted the wrong key, the facts would stay, and it
     would search for ever. With this store the test fails with a clear message instead of hanging.
+
+    The limit of 20 is a round number between two figures. The longest honest run in these tests has 60 facts, and a
+    solution that asks for ten at a time (the store's own default) needs 7 searches: six pages and a last one that finds
+    nothing. A loop that never ends would pass 20 at once. So 20 lets every correct way of paging pass, and stops a
+    broken loop after a moment.
     """
 
     def __init__(self, max_searches=20):
@@ -252,7 +257,9 @@ def test_forget_customer_deletes_more_facts_than_one_search_returns():
         put_fact(store, SAM, f"fact-{number:03d}", str(number))
     assert forget_customer(store, SAM) == MAX_FACTS + 10
     assert store.search((FACTS_ROOT, SAM), limit=100) == []
-    assert store.searches <= 4  # 50 facts, then 10, then none left
+    # Asking for 50 takes 3 searches (50 facts, then 10, then none left) and asking for 10 takes 7. Both are fine. One search
+    # for each fact would take 61, so 10 allows any way of paging and still catches a search inside a loop over the facts.
+    assert store.searches <= 10
 
 
 # --- system_prompt_for ----------------------------------------------------------------------------------------

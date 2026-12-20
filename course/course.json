@@ -92,6 +92,13 @@
           "steps": [
             "10"
           ]
+        },
+        {
+          "id": "multi-agent-graphs",
+          "title": "Multi-agent graphs",
+          "steps": [
+            "11"
+          ]
         }
       ]
     }
