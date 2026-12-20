@@ -4,14 +4,20 @@ app directly in memory. They need no Ollama, no API key and no network, and no t
 Three safeguards run around every test:
 - `no_network` makes binding or connecting a socket (an endpoint for network traffic) fail the test;
 - `no_langsmith` switches LangChain's tracing to the LangSmith service off, whatever your environment says;
-- `bounded` fails a test that takes more than `TEST_SECONDS`, and a timer ends the whole run if one hangs where nothing else can reach it.
+- `bounded` stops a test that takes more than `TEST_SECONDS`: on Linux and macOS an alarm interrupts it where it hangs, and anywhere a test
+  that returns late is failed afterwards. A timer ends the whole run, with a traceback, if one hangs where an alarm cannot reach
+  it (and on Windows, which has no alarm).
 """
 
 import asyncio
 import faulthandler
 import json
 import logging
+import os
+import re
+import signal
 import socket
+import sys
 import threading
 import time
 import uuid
@@ -29,11 +35,13 @@ from langchain_core.tools import StructuredTool
 from langchain_ollama import ChatOllama
 from langgraph.checkpoint.memory import InMemorySaver
 from langsmith.run_helpers import tracing_context
+import uvicorn
 from pydantic import Field
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.testclient import TestClient
 
+import main as lesson_main
 from main import (
     HOST,
     KEEP_ALIVE_SECONDS,
@@ -46,6 +54,7 @@ from main import (
     MODEL_NAME,
     PORT,
     RECORD_KEYS,
+    RECURSION_LIMIT,
     REDACTED,
     REQUEST_TIMEOUT_SECONDS,
     SHUTDOWN_SECONDS,
@@ -67,6 +76,7 @@ from main import (
     make_tools,
     message_summary,
     parse_chat_request,
+    prepare_run,
     read_body,
     read_trace,
     redact_text,
@@ -77,7 +87,7 @@ from main import (
     summarise_trace,
 )
 
-# The most seconds that one test may take, and the most before a timer ends the whole run (for a hang that nothing else can reach).
+# The most seconds that one test may take, and the most before a timer ends the whole run (for a hang that an alarm cannot reach).
 TEST_SECONDS = 20
 HARD_STOP_SECONDS = 60
 
@@ -101,10 +111,29 @@ def hard_stop():
 
 @pytest.fixture(autouse=True)
 def bounded():
-    """Fail a test that takes more than `TEST_SECONDS`."""
+    """Stop a test that takes more than `TEST_SECONDS`.
+
+    Where the system has alarms (Linux and macOS), an alarm interrupts a test that hangs, in Python code or in a wait, and fails it
+    with a message at that moment. Without alarms (Windows) the test is failed only after it returns, if it was late, and a test that never returns
+    is ended by `hard_stop`, which ends the whole run.
+    """
     started = time.monotonic()
-    yield
-    assert time.monotonic() - started < TEST_SECONDS, "The test took too long."
+    use_alarm = hasattr(signal, "SIGALRM") and threading.current_thread() is threading.main_thread()
+    if use_alarm:
+
+        def too_slow(signum, frame):
+            pytest.fail(f"The test took more than {TEST_SECONDS} seconds.", pytrace=False)
+
+        previous = signal.signal(signal.SIGALRM, too_slow)
+        signal.setitimer(signal.ITIMER_REAL, TEST_SECONDS)
+    try:
+        yield
+    finally:
+        if use_alarm:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+    if not use_alarm:
+        assert time.monotonic() - started < TEST_SECONDS, "The test took too long."
 
 
 @pytest.fixture(autouse=True)
@@ -131,6 +160,8 @@ def make_client():
     stack = ExitStack()
 
     def make(app: Starlette, **options: Any) -> TestClient:
+        # The service refuses a body that is not declared as JSON, so a client that sends raw bytes says so, as a real client would.
+        options.setdefault("headers", {"Content-Type": "application/json"})
         return stack.enter_context(TestClient(app, **options))
 
     yield make
@@ -262,12 +293,16 @@ class HangingModel(ScriptedChatModel):
         yield from super()._stream(*args, **kwargs)
 
 
-class SlowModel(ScriptedChatModel):
-    """A model that takes a moment to answer, so that two questions overlap."""
+class SlowStreamModel(ScriptedChatModel):
+    """A model that takes a moment before it answers, whether it is asked to answer or to stream, so that two questions overlap."""
 
     def _generate(self, *args, **kwargs):
         time.sleep(0.1)
         return super()._generate(*args, **kwargs)
+
+    def _stream(self, *args, **kwargs):
+        time.sleep(0.1)
+        yield from super()._stream(*args, **kwargs)
 
 
 class ExplodingModel(ScriptedChatModel):
@@ -306,7 +341,7 @@ def a_record(run_id: str, parent: str | None = None, **changes) -> dict[str, Any
 def test_the_settings_listen_on_this_computer_only_and_limit_requests():
     assert (HOST, PORT) == ("127.0.0.1", 8000)
     assert (MAX_BODY_BYTES, MAX_MESSAGE_CHARS, REQUEST_TIMEOUT_SECONDS) == (4096, 500, 30)
-    assert (MAX_CONNECTIONS, KEEP_ALIVE_SECONDS, SHUTDOWN_SECONDS) == (20, 5, 10)
+    assert (MAX_CONNECTIONS, KEEP_ALIVE_SECONDS, SHUTDOWN_SECONDS) == (20, 3, 10)
     assert (MAX_TRACE_TEXT, MAX_TRACE_ITEMS, MAX_TRACE_DEPTH, REDACTED) == (300, 20, 6, "[redacted]")
     assert MODEL_NAME == "llama3.2"
     assert "trace_id" in RECORD_KEYS
@@ -351,6 +386,63 @@ def test_redact_text_labels_each_kind_of_secret_leaves_ordinary_text_and_finds_e
     assert result == "[redacted: email address] and [redacted: email address]"
 
 
+def test_redact_text_finds_keys_that_letters_run_into_more_kinds_of_key_and_login_and_email_addresses_of_any_ending():
+    """A pattern that starts with a word edge (`\\b`) finds `sk-...` in `my key sk-...` but not in `xsk-...` or `my_sk-...`."""
+    cases = {
+        "xsk-" + "a1b2c3d4" * 4: ("api key", "a1b2c3d4"),
+        "my_sk-" + "a1b2c3d4" * 4: ("api key", "a1b2c3d4"),
+        "mykey=sk-" + "a1b2c3d4" * 4: ("api key", "a1b2c3d4"),
+        "xAKIA" + "A" * 16: ("api key", "AKIAAAAA"),
+        "xeyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2lnbmF0dXJl": ("web token", "eyJzdWIi"),
+        f"my_password={PASSWORD}": ("credential", PASSWORD),
+        "github_pat_" + "A1b2C3d4" * 4: ("api key", "A1b2C3d4"),
+        "ghs_" + "A1b2C3d4" * 4: ("api key", "A1b2C3d4"),
+        "glpat-" + "A1b2C3d4" * 3: ("api key", "A1b2C3d4"),
+        "AIza" + "A1b2C3d4" * 4 + "xyz": ("api key", "A1b2C3d4"),
+        "Authorization: Basic dXNlcjpwYXNzd29yZA==": ("basic login", "dXNlcjpw"),
+        "authorization=basic dXNlcjpwYXNzd29yZA==": ("basic login", "dXNlcjpw"),
+        f'{{"password": "{PASSWORD}"}}': ("credential", PASSWORD),
+        f"{{'token': '{PASSWORD}'}}": ("credential", PASSWORD),
+        '{"password": "two words", "id": 1}': ("credential", "words"),
+        f"my password is {PASSWORD}": ("credential", PASSWORD),
+        f"The Token IS {PASSWORD}": ("credential", PASSWORD),
+    }
+    for text, (label, secret) in cases.items():
+        result = redact_text(text)
+        assert f"[redacted: {label}]" in result, text
+        assert secret not in result, text
+    for text in ("Basic plans start at nine pounds.", "The tokens used: 15, and passwords are hashed.", "The password isolated nothing."):
+        assert redact_text(text) == text
+    for address in ("sam@example.co.uk", "a.b+c@mail.example.org", "x_y@sub.domain.example.io", "SAM@EXAMPLE.COM", "a@b.c"):
+        assert redact_text(f"write to {address} please") == "write to [redacted: email address] please", address
+
+
+def test_redact_text_has_the_holes_and_the_false_positives_that_the_lesson_names():
+    """These are written down so that the lesson's list is true. When a pattern is improved, move the text from here to the tests above."""
+    holes = [
+        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",  # a 40-character AWS secret has no known start
+        "sk-short12345",  # a key with fewer than 16 characters after `sk-`
+        "GB29NWBK60161331926819",  # an IBAN: digits with letters before them
+        "(0770) 090-0123",  # a phone number split by brackets
+        "07700.900.123",  # a phone number split by full stops
+        "sam @ example.com",  # an address with spaces in it
+        "AccountKey=abc123def456",  # the word is `AccountKey`, not `key`
+        "-----BEGIN PRIVATE KEY-----",
+        "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "passphrase=abc123",
+        "sam@localhost",  # no dot after the @
+        "NI number QQ123456C",
+        "Order for Sam Jones, 12 High Street, Leeds",  # a name and an address
+    ]
+    for text in holes:
+        assert redact_text(text) == text, text
+    assert redact_text("card 4111  1111 1111 1111") == "card 4111  [redacted: long number]"  # two spaces: the first group stays
+    assert redact_text("jörg@example.com") == "jö[redacted: email address]"  # a letter beyond a-z ends the match early
+    assert redact_value(4111111111111111.0) == 4111111111111111.0  # only whole numbers are checked
+    assert redact_text("disk-usage-report-weekly-summary") == "di[redacted: api key]"  # a harmless word that ends in `sk`
+    assert redact_text("the password is incorrect") == "the [redacted: credential]"
+
+
 def test_is_secret_key_splits_a_key_into_words():
     for key in ["api_key", "apiKey", "x-api-key", "accessToken", "Authorization", "PASSWORD", "client_secret", "key", "Set-Cookie"]:
         assert is_secret_key(key), key
@@ -379,6 +471,12 @@ def test_redact_value_walks_values_keeps_plain_ones_and_hides_secret_keys():
     assert redact_value(("a", 1)) == ["a", 1]
     result = redact_value({EMAIL: "x"})
     assert list(result) == ["[redacted: email address]"]
+    # A whole number of ten or more digits looks like a phone or card number; nine digits are not flagged, as in `redact_text`.
+    assert redact_value(4111111111111111) == "[redacted: long number]"
+    assert redact_value({"card": 4111111111111111, "n": [7700900123]}) == {"card": "[redacted: long number]", "n": ["[redacted: long number]"]}
+    for number in (0, 15, 123456789, -5):
+        assert redact_value(number) == number
+        assert type(redact_value(number)) is int
 
 
 def test_redact_value_redacts_before_it_cuts_and_keeps_to_its_size_limits():
@@ -641,6 +739,66 @@ def test_the_writer_leaves_no_file_open_and_survives_threads_writing_at_once(tmp
     assert len(read_trace(tmp_path / "threads.jsonl")) == 200
 
 
+def test_the_writer_lets_only_one_thread_write_at_a_time(tmp_path, monkeypatch):
+    inside = {"now": 0, "most": 0}
+    real_open = Path.open
+
+    class Watched:
+        """A file handle whose write is slow, so that two threads inside it at once would be seen."""
+
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            self.handle.__enter__()
+            return self
+
+        def __exit__(self, *details):
+            return self.handle.__exit__(*details)
+
+        def __iter__(self):
+            return iter(self.handle)
+
+        def write(self, text):
+            inside["now"] += 1
+            inside["most"] = max(inside["most"], inside["now"])
+            time.sleep(0.005)
+            self.handle.write(text)
+            inside["now"] -= 1
+
+    monkeypatch.setattr(Path, "open", lambda self, *args, **kwargs: Watched(real_open(self, *args, **kwargs)))
+    writer = TraceWriter(tmp_path / "t.jsonl")
+    errors: list[BaseException] = []
+
+    def work(number: int) -> None:
+        try:
+            writer.write(a_record(f"r{number}"))
+        except BaseException as error:  # a thread cannot raise into the test, so it keeps the error for the test to check
+            errors.append(error)
+
+    threads = [threading.Thread(target=work, args=(number,)) for number in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert errors == []
+    assert inside["most"] == 1
+    assert len(read_trace(tmp_path / "t.jsonl")) == 6
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no owner-only file mode")
+def test_the_trace_file_is_made_readable_and_writable_by_its_owner_only(tmp_path):
+    previous = os.umask(0)  # with no mask, the file's mode is the one that the writer asked for and not a lucky default
+    try:
+        writer = TraceWriter(tmp_path / "t.jsonl")
+        writer.write(a_record("a"))
+        writer.write(a_record("b"))
+    finally:
+        os.umask(previous)
+    assert (tmp_path / "t.jsonl").stat().st_mode & 0o777 == 0o600
+    assert len(read_trace(tmp_path / "t.jsonl")) == 2
+
+
 def test_a_file_that_cannot_be_written_logs_a_warning_without_the_secret_and_does_not_raise(tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     writer = TraceWriter(tmp_path / "missing-folder" / "t.jsonl")
@@ -654,6 +812,9 @@ def test_a_file_that_cannot_be_written_logs_a_warning_without_the_secret_and_doe
 
 
 class _FailingPath:
+    def touch(self, *args, **kwargs):
+        raise OSError(f"disk full, password={PASSWORD}")
+
     def open(self, *args, **kwargs):
         raise OSError(f"disk full, password={PASSWORD}")
 
@@ -1067,21 +1228,37 @@ def test_an_app_that_makes_a_new_checkpointer_for_each_request_forgets_the_threa
     assert len(model.calls[1]) == 2  # the system prompt and the question: the first request is gone
 
 
-def test_two_questions_on_the_same_thread_at_the_same_time_are_answered_one_after_the_other(tmp_path):
-    app, model, _ = a_app(tmp_path, model=SlowModel(replies=["Reply one.", "Reply two."]))
+def test_two_questions_on_the_same_thread_at_the_same_time_are_answered_one_after_the_other_in_chat_and_in_a_stream(tmp_path):
+    for endpoint in ("/chat", "/chat/stream"):
+        folder = tmp_path / endpoint.replace("/", "_")
+        folder.mkdir()
+        app, model, _ = a_app(folder, model=SlowStreamModel(replies=["Reply one.", "Reply two."]))
 
-    async def go():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            body = {"thread_id": "t1"}
-            return await asyncio.gather(
-                client.post("/chat", json=body | {"message": "first"}),
-                client.post("/chat", json=body | {"message": "second"}),
-            )
+        async def go():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                body = {"thread_id": "t1"}
+                return await asyncio.gather(
+                    client.post(endpoint, json=body | {"message": "first"}),
+                    client.post(endpoint, json=body | {"message": "second"}),
+                )
 
-    responses = asyncio.run(asyncio.wait_for(go(), 15))
-    assert [r.status_code for r in responses] == [200, 200]
-    state = app.state.shop.graph.get_state({"configurable": {"thread_id": "t1"}})
-    assert [message.type for message in state.values["messages"]] == ["human", "ai", "human", "ai"]
+        responses = asyncio.run(asyncio.wait_for(go(), 15))
+        assert [r.status_code for r in responses] == [200, 200]
+        state = app.state.shop.graph.get_state({"configurable": {"thread_id": "t1"}})
+        assert [message.type for message in state.values["messages"]] == ["human", "ai", "human", "ai"], endpoint
+
+
+def test_a_question_that_makes_the_agent_loop_for_ever_is_stopped_by_the_step_limit(tmp_path, make_client, caplog):
+    caplog.set_level(logging.DEBUG)
+    loop = [ask_for("order_status", "ord-1001", call_id=f"call_{number}") for number in range(40)]
+    app, model, _ = a_app(tmp_path, *loop)
+    response = post_chat(make_client(app, raise_server_exceptions=False))
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert "GraphRecursionError" in caplog.text
+    assert 1 < len(model.calls) <= RECURSION_LIMIT  # each pass of the loop is two steps, so far fewer calls than the limit
+    config = prepare_run(app.state.shop, ChatRequest("t1", "hi")).config
+    assert config["recursion_limit"] == RECURSION_LIMIT
 
 
 def test_the_app_runs_with_debug_off_and_a_debug_app_would_send_the_traceback(tmp_path, make_client):
@@ -1096,6 +1273,56 @@ def test_the_app_runs_with_debug_off_and_a_debug_app_would_send_the_traceback(tm
     response = make_client(app, raise_server_exceptions=False).get("/boom")
     assert "Traceback" in response.text
     assert PASSWORD in response.text
+
+
+# --- The service: requests from a web page in a browser -----------------------------------------------------------------------
+
+
+def test_a_body_that_is_not_declared_as_json_gets_415_even_when_it_holds_valid_json(tmp_path, make_client):
+    """A web page can send `text/plain` to any address without asking first; only `application/json` makes the browser ask (a preflight)."""
+    app, model, path = a_app(tmp_path, "One.", "Two.", "Three.")
+    client = make_client(app)
+    body = json.dumps({"thread_id": "t1", "message": "hi"})
+    for path_ in ("/chat", "/chat/stream"):
+        for content_type in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "application/jsonp", ""):
+            response = client.post(path_, content=body, headers={"Content-Type": content_type})
+            assert response.status_code == 415, (path_, content_type)
+            assert response.json() == {
+                "error": {
+                    "code": "unsupported_media_type",
+                    "message": "Send the body as JSON with the header Content-Type: application/json.",
+                }
+            }
+    assert model.calls == []
+    assert read_trace(path) == []
+    for content_type in ("application/json", "Application/JSON", "application/json; charset=utf-8"):  # accepted in any case, with a charset
+        assert client.post("/chat", content=body, headers={"Content-Type": content_type}).status_code == 200, content_type
+    assert len(model.calls) == 3
+
+
+def test_a_request_from_a_page_on_another_site_is_refused_with_403_and_one_from_this_computer_or_with_no_origin_works(tmp_path, make_client):
+    app, model, path = a_app(tmp_path, "unused")
+    client = make_client(app)
+    evil = ["https://evil.example", "http://localhost.evil.com", "http://127.0.0.1.evil.com", "null", "file://", "ftp://localhost", "http://[::1", "", "http://192.168.1.20:8000", "http://10.0.0.5", "http://0.0.0.0:8000"]
+    for origin in evil:
+        for path_ in ("/chat", "/chat/stream"):
+            response = client.post(path_, json={"thread_id": "t1", "message": "hi"}, headers={"Origin": origin})
+            assert response.status_code == 403, (path_, origin)
+            assert response.json()["error"]["code"] == "forbidden_origin"
+            assert origin not in response.text or origin == ""
+    response = client.post("/chat", content=b"x" * (MAX_BODY_BYTES + 1), headers={"Origin": "https://evil.example"})
+    assert response.status_code == 403  # refused before the size is looked at
+    response = client.post("/chat", content="{}", headers={"Origin": "https://evil.example", "Content-Type": "text/plain"})
+    assert response.status_code == 403
+    assert model.calls == []
+    assert read_trace(path) == []
+    (tmp_path / "again").mkdir()
+    app, _, _ = a_app(tmp_path / "again", *[f"Reply {number}." for number in range(6)])
+    client = make_client(app)
+    assert post_chat(client).status_code == 200  # no Origin header, as from curl
+    for origin in ("http://localhost:3000", "http://127.0.0.1:8000", "https://localhost", "http://[::1]:8000", "http://127.0.0.2"):
+        assert post_chat(client, headers={"Origin": origin}).status_code == 200, origin
+    assert client.get("/health", headers={"Origin": "https://evil.example"}).status_code == 200  # nothing to protect here
 
 
 # --- The service: bad requests ---------------------------------------------------------------------------------------------
@@ -1365,6 +1592,42 @@ def test_the_tests_run_with_langsmith_tracing_off_and_the_check_notices_when_it_
     assert external_tracing_enabled() is False
     with tracing_context(enabled=True):
         assert external_tracing_enabled() is True
+
+
+def run_main(monkeypatch, *arguments: str) -> list[str]:
+    """Run `main()` with the given command line, with a fake server and a scripted model, and return what it did."""
+    __tracebackhide__ = True
+    done: list[str] = []
+
+    class FakeServer:
+        def __init__(self, config: uvicorn.Config) -> None:
+            done.append(f"server {config.host}:{config.port}")
+
+        def run(self) -> None:
+            done.append("run")
+
+    monkeypatch.setattr(sys, "argv", ["main.py", *arguments])
+    monkeypatch.setattr(lesson_main.uvicorn, "Server", FakeServer)
+    monkeypatch.setattr(lesson_main, "make_model", lambda: done.append("model") or scripted("Hi"))
+    lesson_main.main()
+    return done
+
+
+def test_main_refuses_to_start_when_langchain_would_send_traces_away_serves_on_this_computer_and_shows_a_trace(monkeypatch, tmp_path, capsys):
+    with tracing_context(enabled=True):
+        with pytest.raises(SystemExit) as stopped:
+            run_main(monkeypatch)
+    message = str(stopped.value)
+    assert message.startswith("LangSmith tracing is switched on")
+    named = set(re.findall(r"[A-Z][A-Z_0-9]+", message))  # whole names, so that LANGCHAIN_TRACING_V2 does not count as LANGCHAIN_TRACING
+    assert {"LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"} <= named
+    assert capsys.readouterr().out == ""  # nothing was started or announced
+    assert run_main(monkeypatch) == ["model", "server 127.0.0.1:8000", "run"]
+    assert "Serving on http://127.0.0.1:8000" in capsys.readouterr().out
+    TraceWriter(tmp_path / "t.jsonl").write(a_record("a", kind="tool", name="order_status"))
+    monkeypatch.setattr(lesson_main, "TRACE_PATH", tmp_path / "t.jsonl")
+    assert run_main(monkeypatch, "show") == []  # no server and no model
+    assert capsys.readouterr().out == "tool order_status 1.0 ms ok\n"
 
 
 def test_make_tools_has_the_two_shop_tools_and_the_bot_is_built_with_them():

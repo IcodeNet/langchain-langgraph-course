@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import uvicorn
 from langchain.agents import create_agent
@@ -72,7 +73,7 @@ RECURSION_LIMIT = 12
 # Settings for the server program itself: how many connections it accepts at once (more get "503 Service Unavailable"), how many
 # seconds it keeps an idle connection open, and how many seconds it waits for running requests when it is told to stop.
 MAX_CONNECTIONS = 20
-KEEP_ALIVE_SECONDS = 5
+KEEP_ALIVE_SECONDS = 3
 SHUTDOWN_SECONDS = 10
 
 # A trace keeps at most this many characters of any text, this many items of any list or dictionary, and this many levels of
@@ -93,17 +94,28 @@ SECRET_KEY_WORDS = frozenset(
 
 # The shapes of text that `redact_text` replaces, in the order that it tries them. Each replacement says what was removed, never the
 # text. This is a net with holes (see the lesson): it finds these shapes and nothing else.
+#
+# The patterns for keys and settings do not start with `\b` (a word edge). A `\b` would find `sk-...` in `my key sk-...` but not in
+# `xsk-...` or `my_sk-...`, where letters and underscores run into the key. Without it these are found too, and so are a few harmless
+# words that happen to end in `sk` or `pk` and carry on with sixteen or more letters after a hyphen (see the lesson).
 REDACTION_PATTERNS: dict[str, re.Pattern[str]] = {
     # The user name and password in an address such as https://sam:hunter2@example.com.
     "url credentials": re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"),
-    # A login sent in a header: the word Bearer, then the token.
+    # A login sent in a header: the word Bearer, then the token; or `Authorization: Basic`, then the encoded user name and password.
     "bearer token": re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE),
-    # Keys with a well-known start: OpenAI-style (sk-), GitHub (ghp_, gho_), Slack (xox) and AWS (AKIA).
-    "api key": re.compile(r"\b(?:sk|pk|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{16,}|\bAKIA[0-9A-Z]{16}\b"),
+    "basic login": re.compile(r"\bAuthorization\s*[=:]\s*Basic\s+[A-Za-z0-9+/=]{4,}", re.IGNORECASE),
+    # Keys with a well-known start: OpenAI-style (sk-), GitHub (ghp_, gho_, ghs_, github_pat_), GitLab (glpat-), Slack (xox) and
+    # AWS (AKIA) and Google (AIza).
+    "api key": re.compile(
+        r"(?:sk|pk|ghp|gho|ghs|github_pat|glpat|xox[abp])[-_][A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}\b|AIza[A-Za-z0-9_-]{35}"
+    ),
     # A JSON web token (JWT): three parts joined by full stops, the first starting `eyJ`.
-    "web token": re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"),
-    # A setting written out in text: `password=...`, `token: ...`, `api_key=...`.
-    "credential": re.compile(r"\b(?:password|passwd|pwd|secret|token|api[_-]?key)\b\s*[=:]\s*\S+", re.IGNORECASE),
+    "web token": re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"),
+    # A setting written out in text: `password=...`, `token: ...`, `api_key=...`, `"password": "..."` (in JSON text) and `password is ...`.
+    # The value is a quoted text (which may hold spaces) or a run of characters up to the next space.
+    "credential": re.compile(
+        r"(?:password|passwd|pwd|secret|token|api[_-]?key)\b[\"']?(?:\s*[=:]|\s+is\b)\s*(?:\"[^\"]*\"|'[^']*'|\S+)", re.IGNORECASE
+    ),
     "email address": re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"),
     # Ten or more digits, which may be split by single spaces or dashes: a phone number or a card number.
     "long number": re.compile(r"(?<!\w)\+?\d(?:[\s-]?\d){9,}(?!\w)"),
@@ -216,7 +228,9 @@ def is_secret_key(key: str) -> bool:
 
 
 # Make a value safe to write down, and small. It returns something that `json.dumps` accepts:
-# - `None`, `True`/`False`, whole numbers and floats come back as they are;
+# - `None`, `True`/`False` and floats come back as they are;
+# - a whole number goes through `redact_text(str(value))` and comes back as the number when that changed nothing, and as the
+#   label when it did (a ten-digit number looks like a phone or card number, and a number in a tool's arguments can be one);
 # - text goes through `redact_text` FIRST and is cut to `MAX_TRACE_TEXT` characters AFTER, with `…` added when it was cut. (Cut
 #   first and a secret cut in half no longer matches its pattern, and half of it is written down.);
 # - a dictionary becomes a new dictionary with text keys: each key goes through `redact_text`, and a value whose key
@@ -226,8 +240,11 @@ def is_secret_key(key: str) -> bool:
 # `depth` counts the levels so far. At `MAX_TRACE_DEPTH` a dictionary, list or tuple is not looked into: return `"[too deep]"`.
 def redact_value(value: Any, depth: int = 0) -> Any:
     """A copy of the value that holds no secrets, is no larger than the limits, and can be written as JSON."""
-    if value is None or isinstance(value, bool | int | float):
+    if value is None or isinstance(value, bool | float):
         return value
+    if isinstance(value, int):
+        text = redact_text(str(value))
+        return value if text == str(value) else text
     if isinstance(value, Mapping):
         if depth >= MAX_TRACE_DEPTH:
             return "[too deep]"
@@ -265,7 +282,10 @@ class TraceWriter:
 
     # Write one record. Make it safe with `redact_value` (the only way into the file, so that no record can skip it), turn it into
     # one line with `json.dumps(..., ensure_ascii=False)` and append the line and a new line to the file, opened with `open("a")` in
-    # UTF-8 for this one write, so that nothing is left open. Hold the lock while you write. A file that cannot be written
+    # UTF-8 for this one write, so that nothing is left open. A trace holds what customers typed, so the file must be private: before
+    # you open it, make sure that it exists with `self.path.touch(mode=0o600, exist_ok=True)` (mode 0600: the owner may read and write
+    # it, nobody else may; the mode applies only when the file is made, and Windows ignores it). Hold the lock while you write.
+    # A file that cannot be written
     # (`OSError`: the folder is missing, the disk is full) must not break the answer to the customer, and LangChain would log the error
     # with its text, which can hold a secret. So catch `OSError`, and log a warning with `logger.warning("Could not write a trace
     # record: %s", redact_text(str(error)))` instead of raising.
@@ -273,8 +293,10 @@ class TraceWriter:
         """Append one redacted record to the file."""
         line = json.dumps(redact_value(record), ensure_ascii=False)
         try:
-            with self._lock, self.path.open("a", encoding="utf-8") as handle:
-                handle.write(line + "\n")
+            with self._lock:
+                self.path.touch(mode=0o600, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as handle:
+                    handle.write(line + "\n")
         except OSError as error:
             logger.warning("Could not write a trace record: %s", redact_text(str(error)))
 
@@ -654,8 +676,38 @@ async def read_body(request: Request, limit: int = MAX_BODY_BYTES) -> bytes:
     return bytes(body)
 
 
+# Refuse a request that a web page in the user's browser could send from another site. Two checks, both before the body is read:
+# 1. A browser always adds an `Origin` header (the site that the page came from) to a cross-site POST, and a program such as `curl` adds
+#    none. So a request with no `Origin` is let through, and a request with an `Origin` that is not on this computer is refused with
+#    `ApiError(403, "forbidden_origin", ...)`. An origin is on this computer when its scheme is `http` or `https` and its host name is
+#    `localhost` or an address that `ipaddress.ip_address(...).is_loopback` accepts (`urlsplit(origin).hostname` gives the host).
+#    The `Origin` of a page from a file or a sandbox is the text `null`, which is not on this computer either.
+# 2. The `Content-Type` must be `application/json` (ignoring upper case and anything after a `;`, such as `; charset=utf-8`), else
+#    `ApiError(415, "unsupported_media_type", ...)`. A page can send `text/plain`, a form or a file body to any address with no
+#    permission check at all; `application/json` makes the browser first ask the server, in a **preflight** request, whether the page
+#    may send it, and this service never says yes.
+def check_browser_request(request: Request) -> None:
+    """Refuse a request from a web page on another site, and a body that is not declared as JSON."""
+    origin = request.headers.get("origin")
+    if origin is not None and not _is_local_origin(origin):
+        raise ApiError(403, "forbidden_origin", "Requests from a web page on another site are refused.")
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise ApiError(415, "unsupported_media_type", "Send the body as JSON with the header Content-Type: application/json.")
+
+
+def _is_local_origin(origin: str) -> bool:
+    try:
+        parts = urlsplit(origin)
+        host = parts.hostname
+        return parts.scheme in ("http", "https") and host is not None and (host == "localhost" or ipaddress.ip_address(host).is_loopback)
+    except ValueError:
+        return False
+
+
 async def read_chat_request(request: Request) -> ChatRequest:
-    """Read a request's body with the size limit, decode the JSON and check it."""
+    """Check where the request came from, read its body with the size limit, decode the JSON and check it."""
+    check_browser_request(request)
     body = await read_body(request)
     try:
         data = json.loads(body)
@@ -874,9 +926,10 @@ def create_app(
 # Make the settings for the server program (uvicorn). Refuse any host that is not on this computer: `localhost`, or an address that
 # `ipaddress.ip_address(host).is_loopback` accepts (`127.0.0.1`, `::1`). Anything else, including `0.0.0.0` (every network card of this
 # computer) and a name that is not an address, raises `ValueError` with `Refusing to listen on <host>: only this computer may connect.
-# Use 127.0.0.1.` Otherwise return `uvicorn.Config(app, host=host, port=port, ...)` with `access_log=False` (the access log writes
-# the whole address of every request, including a query string that may hold a secret), `limit_concurrency=MAX_CONNECTIONS`,
-# `timeout_keep_alive=KEEP_ALIVE_SECONDS` and `timeout_graceful_shutdown=SHUTDOWN_SECONDS`. Making a `Config` opens nothing.
+# Use 127.0.0.1.` Otherwise return `uvicorn.Config(app, host=host, port=port, ...)` with `access_log=False` (the access log is the line
+# that the server writes for every request; it holds the whole address, including the query string after the `?`, which may hold a
+# secret), `limit_concurrency=MAX_CONNECTIONS`, `timeout_keep_alive=KEEP_ALIVE_SECONDS` and
+# `timeout_graceful_shutdown=SHUTDOWN_SECONDS`. Making a `Config` opens nothing.
 def server_config(app: Starlette, host: str = HOST, port: int = PORT) -> uvicorn.Config:
     """The settings for serving the app on this computer only."""
     try:
@@ -903,7 +956,8 @@ def main() -> None:
     if external_tracing_enabled():
         sys.exit(
             "LangSmith tracing is switched on in your environment, so LangChain would send every conversation to the LangSmith "
-            "service, without the redaction of this lesson. Unset LANGSMITH_TRACING and LANGCHAIN_TRACING_V2 and start again."
+            "service, without the redaction of this lesson. Unset LANGSMITH_TRACING, LANGSMITH_TRACING_V2, LANGCHAIN_TRACING and "
+            "LANGCHAIN_TRACING_V2 (any of them set to true switches it on) and start again."
         )
     app = create_app(make_model())
     print(f"Serving on http://{HOST}:{PORT} (only this computer can connect). Press Ctrl+C to stop.")
