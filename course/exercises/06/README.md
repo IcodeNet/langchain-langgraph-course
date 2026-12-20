@@ -88,7 +88,7 @@ The first middleware is the **outermost** layer: its `before` hooks run first, i
 
 There are others, for example `ModelRetryMiddleware`, `ToolRetryMiddleware`, `ModelFallbackMiddleware` and `TodoListMiddleware`; see the built-in list.
 
-**Masking personal data.** PII means personally identifiable information: data that points to a real person, such as an email address. `PIIMiddleware("email", strategy="redact")` finds email addresses in the messages before the model is called and replaces them. The built-in types are `email`, `credit_card`, `ip`, `mac_address` and `url`. For anything else you pass your own **regular expression** (a pattern that describes a kind of text) as `detector=`, with a name of your choice: `PIIMiddleware("phone", detector=r"07\d{3}\s?\d{6}", strategy="redact")`. The `strategy` decides what replaces the match:
+**Masking personal data.** PII means personally identifiable information: data that points to a real person, such as an email address. `PIIMiddleware("email", strategy="redact")` finds email addresses in the messages before the model is called and replaces them. The built-in types are `email`, `credit_card`, `ip`, `mac_address` and `url`. For anything else you pass your own **regular expression** (a pattern that describes a kind of text) as `detector=`, with a name of your choice: `PIIMiddleware("phone", detector=r"07\d{3}\s?\d{6}", strategy="redact")`. That pattern is simplified: the lesson's own `PHONE_PATTERN` constant in `main.py` also accepts numbers that start with +44, such as `+44 7700 900123`. The `strategy` decides what replaces the match:
 
 | `strategy` | A match such as `jo.smith@example.com` becomes |
 |---|---|
@@ -223,7 +223,7 @@ Open **Your code**. In `main.py`, the shop data (`STOCK`, `PRICES_PENCE`, `MAX_O
 - `reply_from(result)` turns what `invoke` returns into a `Reply`: the answer, or the waiting actions.
 - `ask_agent(agent, question, thread_id)` asks one question in one conversation.
 - `pending_approvals(agent, thread_id)` reads the waiting actions from the saved state.
-- `decide(agent, thread_id, approve, reason=None)` approves or rejects what waits and lets the agent carry on.
+- `decide(agent, thread_id, approve, reason=None)` approves or rejects what waits and lets the agent carry on. It gives one decision to every waiting action, which keeps the lesson short. A real application lets the person decide for each action separately.
 
 The folder holds a file `pytest.ini`. It makes pytest print each failure in a short form, so the output of the unfinished starter stays short. Leave it as it is. The tests use the scripted fake model, so they pass without Ollama.
 
