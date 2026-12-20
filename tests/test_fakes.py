@@ -35,8 +35,48 @@ def test_bind_tools_records_names_and_returns_a_usable_model():
 
     model = scripted("ok")
     bound = model.bind_tools([add])
-    assert model.bound_tool_names == ["add"]
+    assert bound.bound_tool_names == ["add"]
     assert bound.invoke([HumanMessage("hi")]).content == "ok"
+
+
+def test_bind_tools_returns_a_copy_and_leaves_the_original_unchanged():
+    @tool
+    def add(a: int, b: int) -> int:
+        """Add two numbers."""
+        return a + b
+
+    @tool
+    def multiply(a: int, b: int) -> int:
+        """Multiply two numbers."""
+        return a * b
+
+    model = scripted("ok")
+    with_add = model.bind_tools([add])
+    with_multiply = model.bind_tools([multiply])
+    assert with_add is not model
+    assert model.bound_tool_names == []
+    assert with_add.bound_tool_names == ["add"]
+    assert with_multiply.bound_tool_names == ["multiply"]
+
+
+def test_bind_tools_records_tool_choice():
+    @tool
+    def add(a: int, b: int) -> int:
+        """Add two numbers."""
+        return a + b
+
+    model = scripted("ok")
+    assert model.bind_tools([add]).bound_tool_choice is None
+    assert model.bind_tools([add], tool_choice="add").bound_tool_choice == "add"
+    assert model.bound_tool_choice is None
+
+
+def test_a_bound_copy_shares_the_call_log_and_the_place_in_the_script():
+    model = scripted("one", "two")
+    bound = model.bind_tools([])
+    assert bound.invoke("a").content == "one"
+    assert model.invoke("b").content == "two"
+    assert [call[-1].content for call in bound.calls] == ["a", "b"]
 
 
 def test_drives_create_agent_through_a_tool_call():

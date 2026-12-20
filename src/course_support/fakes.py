@@ -10,6 +10,7 @@ LangChain ships `GenericFakeChatModel` and `FakeMessagesListChatModel`, but neit
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -41,14 +42,16 @@ class ScriptedChatModel(BaseChatModel):
     `AIMessage` (for example from `tool_call_message`) is returned as it is. When the script runs out, the model
     raises `AssertionError`, so a test that makes more calls than it planned fails loudly.
 
-    `calls` holds the messages of every call, and `bound_tool_names` the names of the tools last bound with
-    `bind_tools`, so a test can check what the code sent.
+    `calls` holds the messages of every call, and `bound_tool_names` and `bound_tool_choice` the tool names and
+    `tool_choice` of the model returned by `bind_tools`, so a test can check what the code sent.
     """
 
     replies: list[Reply] = Field(default_factory=list)
     calls: list[list[BaseMessage]] = Field(default_factory=list)
     bound_tool_names: list[str] = Field(default_factory=list)
-    _next: int = PrivateAttr(default=0)
+    bound_tool_choice: Any = None
+    # One shared cell, so a copy made by `bind_tools` carries on from the same place in the script.
+    _position: list[int] = PrivateAttr(default_factory=lambda: [0])
 
     @property
     def _llm_type(self) -> str:
@@ -56,12 +59,11 @@ class ScriptedChatModel(BaseChatModel):
 
     def _next_reply(self, messages: list[BaseMessage]) -> AIMessage:
         self.calls.append(list(messages))
-        if self._next >= len(self.replies):
-            raise AssertionError(
-                f"ScriptedChatModel has {len(self.replies)} replies but was called {self._next + 1} times."
-            )
-        reply = self.replies[self._next]
-        self._next += 1
+        index = self._position[0]
+        if index >= len(self.replies):
+            raise AssertionError(f"ScriptedChatModel has {len(self.replies)} replies but was called {index + 1} times.")
+        reply = self.replies[index]
+        self._position[0] = index + 1
         return reply if isinstance(reply, AIMessage) else AIMessage(content=reply)
 
     def _generate(
@@ -91,29 +93,28 @@ class ScriptedChatModel(BaseChatModel):
             message=AIMessageChunk(
                 content="",
                 tool_call_chunks=[
-                    {"name": call["name"], "args": _json(call["args"]), "id": call["id"], "index": i}
+                    {"name": call["name"], "args": json.dumps(call["args"]), "id": call["id"], "index": i}
                     for i, call in enumerate(reply.tool_calls)
                 ],
                 chunk_position="last",
             )
         )
 
-    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> ScriptedChatModel:
-        """Remember the tool names and return the same model. The script decides whether a tool is called."""
+    def bind_tools(self, tools: Sequence[Any], *, tool_choice: Any = None, **kwargs: Any) -> ScriptedChatModel:
+        """Return a copy that records the tool names and `tool_choice`. The script decides whether a tool is called.
+
+        The copy shares this model's place in the script and its call log, so a test reads `calls` from either model
+        and an agent that binds the tools on every turn still moves through the script. Binding never changes the
+        model it is called on, so two bindings do not overwrite each other's tool names.
+        """
         names: list[str] = []
         for tool in tools:
             if isinstance(tool, dict):
                 names.append(str(tool.get("name") or tool.get("function", {}).get("name", "")))
             else:
                 names.append(getattr(tool, "name", getattr(tool, "__name__", str(tool))))
-        self.bound_tool_names = names
-        return self
-
-
-def _json(value: Any) -> str:
-    import json
-
-    return json.dumps(value)
+        bound = self.model_copy(update={"bound_tool_names": names, "bound_tool_choice": tool_choice})
+        return bound
 
 
 def scripted(*replies: Reply) -> ScriptedChatModel:

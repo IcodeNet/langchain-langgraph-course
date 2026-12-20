@@ -4,4 +4,4 @@
 
 **You build:** A chat that streams its answer.
 
-**Status:** To be written.
+**Status:** Written: see [`../../exercises/02/README.md`](../../exercises/02/README.md).
