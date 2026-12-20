@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Middleware",
+  "description": "Add guardrails to the first agent with middleware: mask personal data, limit the calls, cap an order, write an audit log and pause for a person's approval before a risky tool, with tests that need no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Write the guardrail middleware, the support agent and the approval functions in main.py, then run the tests."
+}

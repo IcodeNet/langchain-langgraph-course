@@ -57,6 +57,13 @@
           "steps": [
             "05"
           ]
+        },
+        {
+          "id": "middleware",
+          "title": "Middleware",
+          "steps": [
+            "06"
+          ]
         }
       ]
     }

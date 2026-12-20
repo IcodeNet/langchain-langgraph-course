@@ -54,7 +54,7 @@ A message can be a dictionary with a `role` (`"user"` for a person, `"assistant"
 
 There is one difference from your loop in lesson 4. The system prompt is not in the result. `create_agent` puts it in front of the messages whenever it calls the model, and does not store it in the state. The model still sees it on every call.
 
-**The tools are bound on every turn.** Your loop called `bind_tools` once. `create_agent` calls it before every model call. You cannot see the difference with plain tools, but it means that the tools can change from one step to the next, which is what the middleware of lesson 6 builds on.
+**The tools are bound on every turn.** Your loop called `bind_tools` once. `create_agent` calls it before every model call. You cannot see the difference with plain tools, but it means that the tools can change from one step to the next, which is what **middleware** builds on (lesson 6): code that you place around each model call and each tool call, so that it can look at what goes in and out, change it or stop it.
 
 **When a tool goes wrong.** In lesson 4 your loop caught every exception and turned it into an error message. `create_agent` is more careful about what it catches, and the rules are worth knowing, because they differ:
 
@@ -72,7 +72,7 @@ from langchain_core.tools import StructuredTool
 stock_tool = StructuredTool.from_function(check_stock, handle_tool_error=True)
 ```
 
-In this lesson `check_stock` and `price_for` raise `ToolException("Unknown SKU 'MUG-1'. Known SKUs: MUG-01, TEA-02, PEN-03.")`, and `make_tools` builds them with `handle_tool_error=True`. (`StructuredTool.from_function` is the form that takes this setting; the `@tool` decorator does not.) The model reads the text and corrects itself. Middleware (lesson 6) can also wrap every tool call, which is another place to handle errors.
+In this lesson `check_stock` and `price_for` raise `ToolException("Unknown SKU 'MUG-1'. Known SKUs: MUG-01, TEA-02, PEN-03.")` (a SKU, "stock keeping unit", is the shop's code for one product, such as `MUG-01`), and `make_tools` builds them with `handle_tool_error=True`. (`StructuredTool.from_function` is the form that takes this setting; the `@tool` decorator does not.) The model reads the text and corrects itself. Middleware (lesson 6) can also wrap every tool call, which is another place to handle errors.
 
 **A step limit.** An agent can loop for ever, so it needs a limit, as your loop had `max_steps`. LangGraph's limit is the **recursion limit**, set in the config that you pass as the second argument:
 
@@ -186,6 +186,8 @@ Open **Your code**. In `main.py`, the shop data (`STOCK`, `PRICES_PENCE`: for ea
 - `tools_used(messages)` returns the name of each tool the model asked for, in order.
 - `stream_steps(agent, question, max_tool_rounds=4)` is a generator that streams the agent with `stream_mode="updates"` and yields one line for each new message: `model asks: check_stock({'sku': 'MUG-01'})`, `tool says: 12` or `agent answers: There are 12 mugs.`. The step limit works as in `ask`.
 
+Each unfinished function in the starter has a line `__tracebackhide__ = True`. It keeps the test output short while the function raises `NotImplementedError`. **Delete that line from each function as you write it**, because it also hides the function from the traceback of your own errors.
+
 Run the tests. They use a scripted fake that plays a model that asks for tools, makes mistakes and recovers, so they pass without Ollama.
 
 Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/05/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
@@ -194,7 +196,7 @@ Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` 
 python main.py "How many MUG-01 are in stock, and what do 3 of them cost?"
 ```
 
-The program prints each step as it happens. A small model usually asks for the right tools, and sometimes it does not, which you can see in the lines: a skipped tool, a mistyped product code followed by an error and a second try. Try a question that needs no tool ("Hello"), a product that does not exist ("How many of ABC-99 are in stock?") and a question that needs both tools. Then change `max_tool_rounds` to `1` in `main()` and ask the two-tool question again, to see the step limit. Add a tool of your own (for example one that returns the shop's opening hours), add it to `make_tools`, and ask about it. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
+The program prints each step as it happens. A small model usually asks for the right tools, and sometimes it does not, which you can see in the lines: a skipped tool, a mistyped product code followed by an error and a second try. Try a question that needs no tool ("Hello"), a product that does not exist ("How many of ABC-99 are in stock?") and a question that needs both tools. Then pass `max_tool_rounds=1` to `stream_steps` in `main()` and ask the two-tool question again, to see the step limit. Add a tool of your own (for example one that returns the shop's opening hours), add it to `make_tools`, and ask about it. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
 
 ## Recap and next
 

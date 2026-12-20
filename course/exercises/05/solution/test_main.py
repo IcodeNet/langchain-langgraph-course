@@ -264,6 +264,18 @@ def test_the_agent_survives_a_tool_error_and_the_model_can_correct_itself():
     assert messages[-1].text == "12 mugs."
 
 
+def test_price_for_turns_an_unknown_product_into_an_error_message_for_the_model():
+    model, agent = agent_for(
+        tool_call_message("price_for", {"sku": "MUG-1", "quantity": 2}, call_id="call_p"), "No such product."
+    )
+    messages = ask(agent, "Price of 2 MUG-1?")
+    result = messages[2]
+    assert (result.status, result.tool_call_id) == ("error", "call_p")
+    assert result.content == "Unknown SKU 'MUG-1'. Known SKUs: MUG-01, TEA-02, PEN-03."
+    assert model.calls[1][-1].content == result.content
+    assert messages[-1].text == "No such product."
+
+
 @pytest.mark.parametrize("quantity", [0, 101, "many"])
 def test_the_agent_turns_invalid_arguments_into_an_error_message(quantity):
     model, agent = agent_for(
@@ -400,6 +412,15 @@ def test_stream_steps_yields_one_line_for_each_message_a_step_adds():
         "tool says: 12",
         "agent answers: There are 12 mugs.",
     ]
+
+
+def test_stream_steps_allows_four_rounds_by_default():
+    _, agent = agent_for(*stock_calls(10))
+    seen = []
+    with pytest.raises(AgentStepLimitError, match="4 rounds"):
+        for line in stream_steps(agent, "Keep checking."):
+            seen.append(line)
+    assert seen.count("tool says: 12") == 5
 
 
 def test_stream_steps_shows_a_tool_error_and_the_recovery():
