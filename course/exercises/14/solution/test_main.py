@@ -1349,7 +1349,7 @@ def test_a_body_that_is_not_declared_as_json_gets_415_even_when_it_holds_valid_j
 def test_a_request_from_a_page_on_another_site_is_refused_with_403_and_one_from_this_computer_or_with_no_origin_works(tmp_path, make_client):
     app, model, path = a_app(tmp_path, "unused")
     client = make_client(app)
-    evil = ["https://evil.example", "http://localhost.evil.com", "http://127.0.0.1.evil.com", "null", "file://", "ftp://localhost", "http://[::1", "", "http://192.168.1.20:8000", "http://10.0.0.5", "http://0.0.0.0:8000"]
+    evil = ["https://evil.example", "http://localhost.evil.com", "http://127.0.0.1.evil.com", "null", "file://", "ftp://localhost", "http://[::1", "", "http://192.168.1.20:8000", "http://10.0.0.5", "http://0.0.0.0:8000", "http://127.1", "http://2130706433"]
     for origin in evil:
         for path_ in ("/chat", "/chat/stream"):
             response = client.post(path_, json={"thread_id": "t1", "message": "hi"}, headers={"Origin": origin})
