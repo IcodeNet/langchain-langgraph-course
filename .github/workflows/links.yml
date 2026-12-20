@@ -1,0 +1,155 @@
+name: Link health
+# External links in lessons, course pages and docs: Learn pages through Microsoft's public Learn MCP server, other hosts
+# over HTTP (scripts/check-links.mjs). Pull requests check the links in the files they change (blocking). The weekly
+# sweep checks every link, opens a PR that rewrites moved links or proposes replacements for dead ones, opens an
+# issue for dead links with no confident replacement, and uploads a report. Nothing merges automatically.
+on:
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      fix:
+        description: Open a PR or issue for what the sweep finds
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  changed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Link checker unit tests (mocked MCP and HTTP)
+        run: node --test scripts/check-links.test.mjs
+      # Keep this canary in every course: its Learn URLs test that the checker sees dead pages, missing anchors and
+      # retired training. They are not course links.
+      - name: Canary - a missing Learn page and a missing anchor are reported
+        run: |
+          printf '%s\n' '- [gone](https://learn.microsoft.com/en-us/azure/search/link-health-canary-page-that-does-not-exist)' '- [anchor](https://learn.microsoft.com/en-us/azure/search/search-what-is-azure-search#link-health-canary-anchor)' '- [Create an Azure AI Search solution](https://learn.microsoft.com/en-us/training/modules/create-azure-cognitive-search-solution/)' > "$RUNNER_TEMP/canary.md"
+          status=0; node scripts/check-links.mjs --files "$RUNNER_TEMP/canary.md" > canary.txt || status=$?
+          cat canary.txt
+          if [ "$status" -eq 0 ]; then echo "::error::The canary links passed: the checker cannot see dead pages"; exit 1; fi
+          grep -q "^- dead: .*canary-page" canary.txt
+          grep -q "^- anchor-missing: .*canary-anchor" canary.txt
+          # A retired training module: Learn serves it, with HTTP 200, as an unrelated page (moved), or no longer serves it (dead).
+          grep -Eq "^- (moved|dead): .*create-azure-cognitive-search-solution" canary.txt
+      - name: Links in changed files
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          files=$(git diff --name-only --diff-filter=AMR "origin/$BASE_REF...HEAD" -- '*.md' | paste -sd, -)
+          echo "Changed markdown: ${files:-none}"
+          if [ -z "$files" ]; then echo "No changed markdown files."; exit 0; fi
+          node scripts/check-links.mjs --files "$files" --report links-changed.json
+      - name: Full sweep when the checker itself changes (informational)
+        if: always()
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if git diff --quiet "origin/$BASE_REF...HEAD" -- scripts/check-links.mjs scripts/link-allowlist.json scripts/link-titles.json .github/workflows/links.yml; then
+            echo "The checker is unchanged; the weekly sweep covers every link."; exit 0
+          fi
+          node scripts/check-links.mjs --report links-full.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: link-report
+          path: links-*.json
+          if-no-files-found: ignore
+
+  sweep:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write # dispatch CI on the sweep's PR
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      # Keep this canary in every course: its Learn URLs test that the checker sees dead pages, missing anchors and
+      # retired training. They are not course links.
+      - name: Canary - a missing Learn page and a missing anchor are reported
+        run: |
+          printf '%s\n' '- [gone](https://learn.microsoft.com/en-us/azure/search/link-health-canary-page-that-does-not-exist)' '- [anchor](https://learn.microsoft.com/en-us/azure/search/search-what-is-azure-search#link-health-canary-anchor)' '- [Create an Azure AI Search solution](https://learn.microsoft.com/en-us/training/modules/create-azure-cognitive-search-solution/)' > "$RUNNER_TEMP/canary.md"
+          status=0; node scripts/check-links.mjs --files "$RUNNER_TEMP/canary.md" > canary.txt || status=$?
+          cat canary.txt
+          if [ "$status" -eq 0 ]; then echo "::error::The canary links passed: the checker cannot see dead pages"; exit 1; fi
+          grep -q "^- dead: .*canary-page" canary.txt
+          grep -q "^- anchor-missing: .*canary-anchor" canary.txt
+          # A retired training module: Learn serves it, with HTTP 200, as an unrelated page (moved), or no longer serves it (dead).
+          grep -Eq "^- (moved|dead): .*create-azure-cognitive-search-solution" canary.txt
+      - name: Check every link
+        id: check
+        continue-on-error: true
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          FIX: ${{ inputs.fix }}
+        run: |
+          fix=""
+          if [ "$EVENT" = schedule ] || [ "$FIX" = true ]; then fix="--fix"; fi
+          node scripts/check-links.mjs $fix --report links-report.json | tee links-summary.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: link-report
+          path: |
+            links-report.json
+            links-summary.txt
+      - name: Open a PR for moved and replaced links
+        if: always() && hashFiles('links-report.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if git diff --quiet; then echo "No link rewrites."; exit 0; fi
+          branch="links/sweep-$(date -u +%Y%m%d)-$RUN_ID-$RUN_ATTEMPT"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Links: rewrite moved pages and propose replacements for dead ones"
+          git push -u origin "$branch"
+          body=$(node -e '
+            const r = require("./links-report.json");
+            const rows = [...r.fixes.map((f) => `- moved: ${f.from} → ${f.to} (${f.file})`), ...r.proposals.filter((p) => p.to).map((p) => `- dead, replaced: ${p.from} → ${p.to} ("${p.title}", ${p.file}:${p.line})`)];
+            console.log("The weekly link sweep found these links and rewrote them. Review each replacement before merging; nothing merges automatically.\n\n" + rows.join("\n"));
+          ')
+          gh pr create --base "$BASE" --head "$branch" --title "Links: moved and replaced pages ($(date -u +%Y-%m-%d))" --body "$body"
+          # A push with the workflow token starts no pull_request run; a workflow_dispatch does, and its checks
+          # land on the branch's head commit, so they show on the PR.
+          gh workflow run ci.yml --ref "$branch"
+      - name: Open an issue for dead links with no confident replacement
+        if: always() && hashFiles('links-report.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The body is built and tested in scripts/check-links.mjs (issueBody): dead, moved and anchor-missing links with no
+          # confident replacement, links that now redirect to a sign-in page, and redirects left for a person.
+          body=$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { issueBody } from "./scripts/check-links.mjs";
+            process.stdout.write(issueBody(JSON.parse(readFileSync("links-report.json", "utf8"))));
+          ')
+          if [ -z "$body" ]; then echo "No unrepaired dead links."; exit 0; fi
+          title="Links: dead or moved pages need a replacement"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then gh issue comment "$existing" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
+      - name: Fail when links are broken
+        if: steps.check.outcome == 'failure'
+        run: exit 1

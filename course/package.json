@@ -1,0 +1,25 @@
+{
+  "name": "langchain-langgraph-course",
+  "private": true,
+  "type": "module",
+  "description": "Icode Workshop course: LangChain and LangGraph in Python.",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "setup": "node icode/run.mjs setup",
+    "doctor": "node icode/run.mjs doctor",
+    "start": "node icode/run.mjs start",
+    "track": "node icode/run.mjs track",
+    "validate": "node icode/run.mjs validate",
+    "certificate": "node icode/run.mjs certificate",
+    "learn:write": "node icode/learn.mjs write",
+    "test": "node icode/acceptance.mjs",
+    "test:tools": "vitest run --dir icode --testTimeout=60000",
+    "setup:python": "node icode/python-env.mjs setup",
+    "doctor:python": "node icode/python-env.mjs doctor"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

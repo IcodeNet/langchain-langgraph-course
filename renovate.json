@@ -1,0 +1,66 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":dependencyDashboard"
+  ],
+  "timezone": "Europe/London",
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 2,
+  "packageRules": [
+    {
+      "description": "Minor, patch and digest updates: one grouped PR a week",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "groupName": "minor and patch updates",
+      "schedule": [
+        "* 0-5 * * 1"
+      ]
+    },
+    {
+      "description": "Major updates: one grouped PR a month",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "major updates",
+      "schedule": [
+        "* 0-5 1 * *"
+      ]
+    },
+    {
+      "description": "The LangChain stack is pinned exactly in pyproject.toml and requirements.lock: its updates arrive as one PR a week, and a person regenerates the lock and reads the release notes",
+      "matchManagers": [
+        "pep621"
+      ],
+      "groupName": "python packages",
+      "schedule": [
+        "* 0-5 * * 1"
+      ]
+    },
+    {
+      "description": "Learner Node minimum (engines >=22.13): never raise automatically; change by hand in its own PR",
+      "matchDepNames": [
+        "node",
+        "@types/node",
+        "mcr.microsoft.com/devcontainers/javascript-node"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Never rewrite package.json engines",
+      "matchDepTypes": [
+        "engines"
+      ],
+      "enabled": false
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+# Course outline
+
+The 15 lessons of the course. A lesson moves from here into `course/exercises/<NN>/` and into `course/course.json` when it is written, with its check questions, starter, tests and solution.
+
+| # | Lesson | You build |
+|---|---|---|
+| 1 | [Set-up and the first model call](01-set-up-and-first-model-call/README.md) | Ollama running; a first chat with a local model. |
+| 2 | [Messages, prompts and streaming](02-messages-prompts-streaming/README.md) | A chat that streams its answer. |
+| 3 | [Structured output](03-structured-output/README.md) | An answer returned as a checked Python object. |
+| 4 | [Tools and tool calling](04-tools-and-tool-calling/README.md) | A model that calls a Python function. |
+| 5 | [The first agent](05-the-first-agent/README.md) | An agent with `create_agent` and two tools. |
+| 6 | [Middleware](06-middleware/README.md) | Guardrails: masking personal data, limits, and a human approval before a risky tool. |
+| 7 | [Retrieval and RAG](07-retrieval-and-rag/README.md) | A question-answering bot over a small document set. |
+| 8 | [LangGraph basics](08-langgraph-basics/README.md) | A graph with state, nodes and edges. |
+| 9 | [Persistence and memory](09-persistence-and-memory/README.md) | Checkpoints, resuming a conversation, long-term memory. |
+| 10 | [Human in the loop](10-human-in-the-loop/README.md) | Interrupts: the graph pauses for a person and resumes. |
+| 11 | [Multi-agent graphs](11-multi-agent-graphs/README.md) | A supervisor with two specialist subgraphs. |
+| 12 | [MCP tools in agents](12-mcp-tools-in-agents/README.md) | An agent that uses an MCP server's tools. |
+| 13 | [Testing and evaluation](13-testing-and-evaluation/README.md) | Fake models, a golden set of questions, scoring. |
+| 14 | [Observability and running it](14-observability-and-running-it/README.md) | Tracing on a local, free stack; running the graph as a service on your laptop. |
+| 15 | [Capstone](15-capstone/README.md) | A support agent combining RAG, tools, memory and human approval. |

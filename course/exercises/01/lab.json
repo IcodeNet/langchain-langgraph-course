@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "title": "Set-up and the first model call",
+  "description": "Install Ollama, run a free model on your own computer and send it a first message through LangChain, with a test that needs no model at all.",
+  "runtime": "python",
+  "entry": "main.py",
+  "task": "Implement make_model and ask in main.py, then run the tests."
+}
