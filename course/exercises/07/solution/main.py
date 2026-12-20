@@ -3,7 +3,6 @@
 Run it with a model server running: `python main.py "Can I return a mug that I have used?"`.
 """
 
-import math
 import re
 import sys
 from collections.abc import Iterable, Sequence
@@ -17,6 +16,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
+from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_ollama import OllamaEmbeddings
 from langgraph.graph.state import CompiledStateGraph
 
@@ -30,8 +30,9 @@ CHUNK_SIZE = 250
 CHUNK_OVERLAP = 50
 
 # How many passages to fetch for a question (top-k), and the lowest similarity score that still counts as a match.
-# The score is a cosine similarity, from -1 to 1. A score depends on the embedding model: the value below suits the
-# word-counting fake embeddings of the tests, and a real model needs its own value, which you find by printing scores.
+# The score is a cosine similarity (how close two embeddings point, from -1 to 1). A score depends on the embedding
+# model: the value below suits the word-counting fake embeddings of the tests, and a real model needs its own value,
+# which you find by printing scores.
 TOP_K = 3
 MIN_SCORE = 0.15
 
@@ -220,68 +221,29 @@ def split_documents(
     return chunks
 
 
-# The cosine similarity of two lists of numbers: their dot product divided by the product of their lengths. It is 1
-# for the same direction, 0 for unrelated ones. Raise `ValueError("The vectors must have the same length.")` if the
-# lengths differ, and return `0.0` if either vector is all zeros (it has no direction).
-def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
-    """How close in direction two embeddings are: 1.0 for the same direction, 0.0 for nothing in common."""
-    if len(a) != len(b):
-        raise ValueError("The vectors must have the same length.")
-    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
-    if norm == 0:
-        return 0.0
-    return sum(x * y for x, y in zip(a, b, strict=True)) / norm
-
-
-# A vector store keeps each chunk next to its embedding. Write two methods:
-# - `add(chunks)` embeds the texts of all the chunks in ONE call of `self.embeddings.embed_documents` (one call
-#   for the whole batch is what makes a real embedding model fast), and remembers the chunks and their vectors. It
-#   may be called more than once. An empty list does nothing and makes no embedding call.
-# - `search(question, k)` embeds the question with `self.embeddings.embed_query`, scores every chunk with
-#   `cosine_similarity`, and returns the `k` best as `Passage` objects, best first. Chunks with equal scores keep the
-#   order in which they were added. Raise `ValueError("k must be at least 1.")` if `k` is below 1.
-class MiniVectorStore:
-    """A vector store in a few lines: chunks, their embeddings and a search by similarity."""
-
-    def __init__(self, embeddings: Embeddings) -> None:
-        self.embeddings = embeddings
-        self.chunks: list[Document] = []
-        self.vectors: list[list[float]] = []
-
-    def __len__(self) -> int:
-        return len(self.chunks)
-
-    def add(self, chunks: Sequence[Document]) -> None:
-        if not chunks:
-            return
-        self.vectors.extend(self.embeddings.embed_documents([chunk.page_content for chunk in chunks]))
-        self.chunks.extend(chunks)
-
-    def search(self, question: str, k: int = TOP_K) -> list[Passage]:
-        if k < 1:
-            raise ValueError("k must be at least 1.")
-        query = self.embeddings.embed_query(question)
-        scored = [Passage(chunk, cosine_similarity(query, vector)) for chunk, vector in zip(self.chunks, self.vectors, strict=True)]
-        return sorted(scored, key=lambda passage: passage.score, reverse=True)[:k]
-
-
 def build_store(
     documents: Sequence[Document],
     embeddings: Embeddings,
     chunk_size: int = CHUNK_SIZE,
     overlap: int = CHUNK_OVERLAP,
-) -> MiniVectorStore:
+) -> InMemoryVectorStore:
     """The whole indexing step: split the documents into chunks, embed them and keep them in a store."""
-    store = MiniVectorStore(embeddings)
-    store.add(split_documents(documents, chunk_size, overlap))
+    store = InMemoryVectorStore(embeddings)
+    store.add_documents(split_documents(documents, chunk_size, overlap))
     return store
 
 
-# Clean the question with `clean_question`, search the store for the `k` best chunks, and keep only the passages whose
-# score is at least `min_score`. An empty list means that nothing in the documents matches: that is the signal to refuse.
-def retrieve(store: MiniVectorStore, question: str, k: int = TOP_K, min_score: float = MIN_SCORE) -> list[Passage]:
+# Look up the passages for a question. Raise `ValueError("k must be at least 1.")` if `k` is below 1. Clean the question
+# with `clean_question`, then call `store.similarity_search_with_score(question, k=k)`. It embeds the question and
+# returns the `k` closest chunks as `(Document, score)` pairs, best first, where the score is the cosine similarity
+# (1.0 for the same direction, 0.0 for nothing in common). Make a `Passage` of each pair and keep only those whose score
+# is at least `min_score`. An empty list means that nothing in the documents matches: that is the signal to refuse.
+def retrieve(store: InMemoryVectorStore, question: str, k: int = TOP_K, min_score: float = MIN_SCORE) -> list[Passage]:
     """The passages that match a question well enough, best first. An empty list means no match."""
-    return [passage for passage in store.search(clean_question(question), k) if passage.score >= min_score]
+    if k < 1:
+        raise ValueError("k must be at least 1.")
+    pairs = store.similarity_search_with_score(clean_question(question), k=k)
+    return [Passage(chunk, score) for chunk, score in pairs if score >= min_score]
 
 
 # Lay the passages out for the model. Each passage becomes two lines: `[source] title` and then the chunk's text.
@@ -319,7 +281,7 @@ def unknown_citations(text: str, allowed: Iterable[str]) -> list[str]:
 # the `unknown_citations` of the text against those sources.
 def answer_question(
     model: BaseChatModel,
-    store: MiniVectorStore,
+    store: InMemoryVectorStore,
     question: str,
     k: int = TOP_K,
     min_score: float = MIN_SCORE,
@@ -341,7 +303,7 @@ def answer_question(
 # passages are found, and `(NO_RESULTS, [])` when not. A blank query makes `retrieve` raise `ValueError`: turn it into
 # a `ToolException` with the same message, which `handle_tool_error=True` hands to the model as text. The docstring
 # becomes the tool's description for the model.
-def make_search_tool(store: MiniVectorStore, k: int = TOP_K, min_score: float = MIN_SCORE) -> BaseTool:
+def make_search_tool(store: InMemoryVectorStore, k: int = TOP_K, min_score: float = MIN_SCORE) -> BaseTool:
     """The help centre search as a tool: the model reads the passages, the code keeps the source ids."""
 
     def search_help_centre(query: str) -> tuple[str, list[str]]:
@@ -361,7 +323,7 @@ def make_search_tool(store: MiniVectorStore, k: int = TOP_K, min_score: float = 
 
 # Build the agent with `create_agent(model, [make_search_tool(store, k, min_score)], system_prompt=AGENT_SYSTEM_PROMPT)`.
 def make_rag_agent(
-    model: BaseChatModel, store: MiniVectorStore, k: int = TOP_K, min_score: float = MIN_SCORE
+    model: BaseChatModel, store: InMemoryVectorStore, k: int = TOP_K, min_score: float = MIN_SCORE
 ) -> CompiledStateGraph:
     """An agent that decides for itself when to search the help centre."""
     return create_agent(model, [make_search_tool(store, k, min_score)], system_prompt=AGENT_SYSTEM_PROMPT)
@@ -393,9 +355,9 @@ def ask_agent(agent: CompiledStateGraph, question: str) -> Answer:
 def main() -> None:
     question = " ".join(sys.argv[1:]) or "Can I return a mug that I have printed with my name?"
     store = build_store(DOCUMENTS, make_embeddings())
-    print(f"{len(store)} chunks in the store.")
+    print(f"{len(store.store)} chunks in the store.")
     print("\nThe best matches, with their scores (MIN_SCORE is", MIN_SCORE, "):")
-    for passage in store.search(question):
+    for passage in retrieve(store, question, min_score=-1.0):
         print(f"  {passage.score:.3f}  {passage.chunk.id}")
     model = make_model()
     chain: Answer = answer_question(model, store, question)

@@ -143,8 +143,8 @@ class BagOfWordsEmbeddings(Embeddings):
     """Embeddings for tests: each word of a text adds one to a slot of a fixed-size list of numbers.
 
     A real embedding model reads meaning, so "send it back" lands near "return". This one reads only the words: two
-    texts are close when they share words. That is crude, but it is the same every run, needs no network and no
-    numpy, and a test can predict which text a question will match. The word list is lower-cased, stripped of
+    texts are close when they share words. That is crude, but it is the same every run, needs no network and no embedding model,
+    and a test can predict which text a question will match. The word list is lower-cased, stripped of
     `STOPWORDS`, trimmed of a final "ing", "ed" or "s" (so "returns" and "returned" match "return") and hashed with
     CRC-32, which gives the same slot on every run (Python's own `hash` changes from run to run).
 

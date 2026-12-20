@@ -3,8 +3,8 @@
 import pytest
 from course_support.fakes import BagOfWordsEmbeddings, scripted, tool_call_message
 from langchain_core.documents import Document
-from langchain_core.embeddings import Embeddings
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_ollama import ChatOllama, OllamaEmbeddings
 from langgraph.graph.state import CompiledStateGraph
 
@@ -21,14 +21,12 @@ from main import (
     REFUSAL,
     TOP_K,
     Answer,
-    MiniVectorStore,
     Passage,
     answer_question,
     ask_agent,
     build_prompt,
     build_store,
     clean_question,
-    cosine_similarity,
     format_context,
     make_embeddings,
     make_model,
@@ -43,16 +41,6 @@ from main import (
 
 GIFT_QUESTION = "How long is a gift card valid for?"
 UNRELATED_QUESTION = "What is the capital of France?"
-
-
-class SameVector(Embeddings):
-    """Every text gets the same vector, so every score is equal and only the order of adding can decide."""
-
-    def embed_documents(self, texts):
-        return [[1.0, 0.0] for _ in texts]
-
-    def embed_query(self, text):
-        return [1.0, 0.0]
 
 
 def passage(source="returns", title="Returns and refunds", text="Some text.", score=0.5, number=1):
@@ -72,7 +60,7 @@ def store():
 
 def test_the_defaults_are_a_sensible_size():
     assert 0 < CHUNK_OVERLAP < CHUNK_SIZE
-    assert TOP_K >= 1
+    assert TOP_K == 3
     assert 0 < MIN_SCORE < 1
 
 
@@ -238,35 +226,7 @@ def test_split_documents_passes_the_sizes_on_and_has_defaults():
     assert {chunk.metadata["source"] for chunk in default} == {document.id for document in DOCUMENTS}
 
 
-# --- cosine_similarity ---
-
-
-def test_cosine_similarity_of_the_same_direction_is_one_whatever_the_length():
-    assert cosine_similarity([1.0, 2.0], [1.0, 2.0]) == pytest.approx(1.0)
-    assert cosine_similarity([1.0, 2.0], [10.0, 20.0]) == pytest.approx(1.0)
-
-
-def test_cosine_similarity_of_unrelated_and_opposite_vectors():
-    assert cosine_similarity([1.0, 0.0], [0.0, 3.0]) == pytest.approx(0.0)
-    assert cosine_similarity([1.0, 2.0], [-1.0, -2.0]) == pytest.approx(-1.0)
-
-
-def test_cosine_similarity_known_value():
-    assert cosine_similarity([1, 2, 3], [4, 5, 6]) == pytest.approx(0.9746318, abs=1e-6)
-    assert cosine_similarity([1, 1], [1, 0]) == pytest.approx(0.7071068, abs=1e-6)
-
-
-def test_cosine_similarity_with_an_all_zero_vector_is_zero():
-    assert cosine_similarity([0.0, 0.0], [1.0, 2.0]) == 0.0
-    assert cosine_similarity([1.0, 2.0], [0.0, 0.0]) == 0.0
-
-
-def test_cosine_similarity_rejects_vectors_of_different_lengths():
-    with pytest.raises(ValueError, match="The vectors must have the same length."):
-        cosine_similarity([1.0], [1.0, 2.0])
-
-
-# --- the store ---
+# --- the store and retrieve ---
 
 
 def chunks_of(*texts):
@@ -276,31 +236,15 @@ def chunks_of(*texts):
     ]
 
 
-def test_the_store_embeds_all_the_chunks_in_one_call():
-    embeddings = BagOfWordsEmbeddings()
-    store = MiniVectorStore(embeddings)
-    store.add(chunks_of("refund policy", "delivery cost", "gift card"))
-    assert embeddings.document_batches == [["refund policy", "delivery cost", "gift card"]]
-    assert len(store) == 3
-    assert len(store.vectors) == 3
+def store_of(*texts, embeddings=None):
+    store = InMemoryVectorStore(embeddings or BagOfWordsEmbeddings())
+    store.add_documents(chunks_of(*texts))
+    return store
 
 
-def test_the_store_adds_to_what_it_has_and_ignores_an_empty_list():
-    embeddings = BagOfWordsEmbeddings()
-    store = MiniVectorStore(embeddings)
-    store.add([])
-    assert embeddings.document_batches == []
-    assert len(store) == 0
-    store.add(chunks_of("refund policy"))
-    store.add(chunks_of("delivery cost"))
-    assert len(store) == 2
-    assert len(embeddings.document_batches) == 2
-
-
-def test_search_returns_passages_best_first_with_their_scores():
-    store = MiniVectorStore(BagOfWordsEmbeddings())
-    store.add(chunks_of("delivery cost", "refund policy for returns", "refund within thirty days"))
-    results = store.search("refund policy", k=3)
+def test_retrieve_returns_passages_best_first_with_their_scores():
+    store = store_of("delivery cost", "refund policy for returns", "refund within thirty days")
+    results = retrieve(store, "refund policy", k=3, min_score=-1.0)
     assert all(isinstance(result, Passage) for result in results)
     assert [result.chunk.page_content for result in results] == [
         "refund policy for returns",
@@ -310,43 +254,43 @@ def test_search_returns_passages_best_first_with_their_scores():
     assert results[0].score > results[1].score > results[2].score == 0.0
 
 
-def test_search_finds_a_chunk_by_its_own_text_with_a_score_of_one():
-    store = MiniVectorStore(BagOfWordsEmbeddings())
-    store.add(chunks_of("delivery cost", "refund policy", "gift card value"))
-    best = store.search("gift card value", k=1)[0]
+def test_retrieve_finds_a_chunk_by_its_own_text_with_a_score_of_one():
+    store = store_of("delivery cost", "refund policy", "gift card value")
+    best = retrieve(store, "gift card value", k=1, min_score=-1.0)[0]
     assert best.chunk.page_content == "gift card value"
     assert best.score == pytest.approx(1.0)
+    assert isinstance(best.score, float)
 
 
-def test_search_returns_no_more_than_k_and_no_more_than_it_holds():
-    store = MiniVectorStore(BagOfWordsEmbeddings())
-    store.add(chunks_of("one", "two", "three"))
-    assert len(store.search("one", k=2)) == 2
-    assert len(store.search("one", k=10)) == 3
-    assert len(store.search("one")) == min(TOP_K, 3)
+def test_retrieve_keeps_the_ids_and_metadata_of_the_chunks():
+    store = store_of("delivery cost", "gift card value")
+    best = retrieve(store, "gift card value", k=1)[0]
+    assert best.chunk.id == "d1#1"
+    assert best.chunk.metadata == {"source": "d1", "title": "Title 1", "chunk": 1}
+    assert (best.source, best.title) == ("d1", "Title 1")
 
 
-def test_search_embeds_the_question_once_and_an_empty_store_finds_nothing():
+def test_retrieve_returns_no_more_than_k_and_no_more_than_the_store_holds():
+    store = store_of("one", "two", "three")
+    assert len(retrieve(store, "one", k=2, min_score=-1.0)) == 2
+    assert len(retrieve(store, "one", k=10, min_score=-1.0)) == 3
+    assert len(retrieve(store, "one", min_score=-1.0)) == min(TOP_K, 3)
+
+
+def test_retrieve_embeds_the_question_once_and_an_empty_store_finds_nothing():
     embeddings = BagOfWordsEmbeddings()
-    store = MiniVectorStore(embeddings)
-    assert store.search("anything") == []
-    store.add(chunks_of("one", "two"))
-    store.search("a question")
+    store = InMemoryVectorStore(embeddings)
+    assert retrieve(store, "anything", min_score=-1.0) == []
+    store.add_documents(chunks_of("one", "two"))
+    retrieve(store, "a question", min_score=-1.0)
     assert embeddings.queries == ["anything", "a question"]
 
 
-def test_search_keeps_the_order_of_adding_when_scores_are_equal():
-    store = MiniVectorStore(SameVector())
-    store.add(chunks_of("first", "second", "third"))
-    assert [result.chunk.page_content for result in store.search("x", k=3)] == ["first", "second", "third"]
-    assert [result.chunk.page_content for result in store.search("x", k=2)] == ["first", "second"]
-
-
-def test_search_rejects_a_k_below_one():
-    store = MiniVectorStore(BagOfWordsEmbeddings())
-    store.add(chunks_of("one"))
-    with pytest.raises(ValueError, match="k must be at least 1."):
-        store.search("one", k=0)
+def test_retrieve_rejects_a_k_below_one():
+    store = store_of("one")
+    for bad in (0, -1):
+        with pytest.raises(ValueError, match="k must be at least 1."):
+            retrieve(store, "one", k=bad)
 
 
 def test_passage_gives_the_source_and_title_of_its_chunk():
@@ -365,13 +309,15 @@ def test_build_store_splits_and_embeds_the_documents():
     embeddings = BagOfWordsEmbeddings()
     store = build_store(DOCUMENTS, embeddings)
     chunks = split_documents(DOCUMENTS)
-    assert len(store) == len(chunks) == 11
-    assert [chunk.id for chunk in store.chunks] == [chunk.id for chunk in chunks]
+    assert isinstance(store, InMemoryVectorStore)
+    assert store.embeddings is embeddings
+    assert len(store.store) == len(chunks) == 11
+    assert [document.id for document in store.get_by_ids([chunk.id for chunk in chunks])] == [chunk.id for chunk in chunks]
     assert embeddings.document_batches == [[chunk.page_content for chunk in chunks]]
 
 
 def test_build_store_passes_the_sizes_on():
-    assert len(build_store(DOCUMENTS, BagOfWordsEmbeddings(), chunk_size=100, overlap=10)) == len(
+    assert len(build_store(DOCUMENTS, BagOfWordsEmbeddings(), chunk_size=100, overlap=10).store) == len(
         split_documents(DOCUMENTS, 100, 10)
     )
 
@@ -387,7 +333,7 @@ def test_build_store_passes_the_sizes_on():
     ],
 )
 def test_the_best_passage_for_each_kind_of_question_comes_from_the_right_document(store, question, expected):
-    assert store.search(question, k=1)[0].source == expected
+    assert retrieve(store, question, k=1, min_score=-1.0)[0].source == expected
 
 
 # --- retrieve ---
@@ -408,7 +354,7 @@ def test_retrieve_returns_nothing_when_no_passage_is_close_enough(store):
 def test_retrieve_min_score_decides_what_counts_as_a_match(store):
     assert len(retrieve(store, GIFT_QUESTION, min_score=0.0)) == TOP_K
     assert retrieve(store, GIFT_QUESTION, min_score=0.99) == []
-    one_chunk_score = store.search(GIFT_QUESTION, k=1)[0].score
+    one_chunk_score = retrieve(store, GIFT_QUESTION, k=1, min_score=-1.0)[0].score
     assert len(retrieve(store, GIFT_QUESTION, min_score=one_chunk_score)) == 1
 
 
@@ -504,6 +450,15 @@ def test_the_chain_gives_the_model_the_rules_the_passages_and_the_question(store
     assert "valid for 12 months" in messages[1].content
     assert messages[1].content.endswith(f"Question: {GIFT_QUESTION}")
     assert "returns@example-shop.test" not in messages[1].content
+
+
+def test_the_chain_gives_the_model_every_passage_that_it_retrieved(store):
+    question = "How long is a gift card valid, and what is its value?"
+    model = scripted("ok")
+    answer_question(model, store, question)
+    expected = format_context(retrieve(store, question))
+    assert len(retrieve(store, question)) >= 2
+    assert expected in model.calls[0][1].content
 
 
 def test_the_chain_refuses_without_calling_the_model_when_nothing_matches(store):
