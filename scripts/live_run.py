@@ -17,7 +17,8 @@ The report names only the models that the course uses. Ollama lists every model 
 private (a model made for an employer, for example), so the report gives the number of the other models and not their names.
 
 A lesson that waits for a person's answer gets a fixed one (see ANSWERS), so the run needs nobody at the keyboard.
-Each run has a time limit (TIMEOUT_SECONDS, 600 seconds unless LIVE_RUN_TIMEOUT_SECONDS sets another). A small local model answers slowly on a laptop, and it may answer
+Each run has a time limit (TIMEOUT_SECONDS: 600 seconds, or LIVE_RUN_TIMEOUT_SECONDS when that is set).
+A small local model answers slowly on a laptop, and it may answer
 differently from one run to the next, so read a failure as "look at this lesson", not as proof of a bug.
 """
 
@@ -37,8 +38,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 EXERCISES = ROOT / "course" / "exercises"
 OUT_DIR = ROOT / "docs" / "live-runs"
+DEFAULT_TIMEOUT_SECONDS = 600
+TIMEOUT_VARIABLE = "LIVE_RUN_TIMEOUT_SECONDS"
+TIMEOUT_MESSAGE = f"{TIMEOUT_VARIABLE} must be a whole number of seconds above 0, such as 1800."
+
+
+def timeout_seconds(environ: dict[str, str]) -> int | None:
+    """The seconds each run may take: 600 when LIVE_RUN_TIMEOUT_SECONDS is unset or blank, its value when that is a whole
+    number above 0, and None for anything else (such as `abc`, `1.5`, `0` or `-5`), which main() refuses before any run."""
+    raw = environ.get(TIMEOUT_VARIABLE, "").strip()
+    if not raw:
+        return DEFAULT_TIMEOUT_SECONDS
+    if not raw.isdigit() or int(raw) < 1:
+        return None
+    return int(raw)
+
+
 # Seconds each run may take. A larger model can need longer: set LIVE_RUN_TIMEOUT_SECONDS (for example 1800) to raise it.
-TIMEOUT_SECONDS = int(os.environ.get("LIVE_RUN_TIMEOUT_SECONDS", "").strip() or 600)
+TIMEOUT_SECONDS = timeout_seconds(dict(os.environ)) or DEFAULT_TIMEOUT_SECONDS
 OUTPUT_LIMIT = 4000  # characters of output kept per run in the report
 
 # The models that the lessons use. A name without a tag, such as `llama3.2`, means the tag `latest`, as it does in Ollama.
@@ -222,6 +239,9 @@ def fence(text: str) -> str:
 
 
 def main() -> int:
+    if timeout_seconds(dict(os.environ)) is None:
+        print(TIMEOUT_MESSAGE)
+        return 1
     models = ollama_models()
     if models is None:
         print("Ollama does not answer at http://127.0.0.1:11434. Start the Ollama app, then run this again.")
