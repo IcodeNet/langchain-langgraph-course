@@ -83,7 +83,7 @@ Run this node and resume it, and the output is `before`, then (after the resume)
 - A graph compiled **without a checkpointer** still pauses and returns the question, but nothing is saved. `Command(resume=...)` then raises `RuntimeError: Cannot use Command(resume=...) without checkpointer`.
 - A graph with a checkpointer and a call **without a thread id** raises `ValueError: Checkpointer requires one or more of the following 'configurable' keys: thread_id, checkpoint_ns, checkpoint_id`.
 - The **thread id picks the paused run.** Resume with the wrong id and you resume nothing (below).
-- The in-memory saver of this lesson loses every pause when the program ends: a new saver has no waiting runs, and `waiting_requests` returns `[]`. A pause that lasts a day needs a database-backed saver, which lesson 9 describes and lesson 14 returns to.
+- The in-memory saver of this lesson loses every pause when the program ends: a new saver has no waiting runs, and `waiting_requests` returns `[]`. A pause that lasts a day needs a database-backed saver, which lesson 9 describes and lesson 15 returns to.
 
 **Traps, each seen by running it.**
 

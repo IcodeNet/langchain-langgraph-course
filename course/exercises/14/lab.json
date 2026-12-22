@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "title": "Observability and running it",
-  "description": "Record what an agent did as a trace file with a LangChain callback handler, keep secrets out of it, read it back as a tree, and run the graph as a small web service on your own computer with limits, streaming and safe errors, with tests that need no model and no network.",
+  "title": "Observability",
+  "description": "Record what an agent did as a trace file with a LangChain callback handler, keep secrets out of it with redaction, and read it back as a tree and a summary, with tests that need no model and no network.",
   "runtime": "python",
   "entry": "main.py",
-  "task": "Write the 20 functions of main.py that redact secrets, record and read traces, check requests and serve the bot, then run the tests."
+  "task": "Write the 12 functions of main.py that redact secrets, record traces and read them back, then run the tests."
 }

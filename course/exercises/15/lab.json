@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "title": "Capstone",
-  "description": "Build one support agent for a shop that answers policy questions from documents, looks up orders with tools, remembers customers across conversations, pauses for a person before a large refund, stops itself when it loops, is scored against a small golden set, and writes a redacted trace, with tests that need no model and no network.",
+  "title": "Running it as a service",
+  "description": "Run the shop support bot as a small web service on your own computer, with checks on every request, limits on size and time, a lock for each conversation, streaming and safe errors, and a redacted trace of every question, with tests that need no model, no network and no open port.",
   "runtime": "python",
   "entry": "main.py",
-  "task": "Write the 17 functions of main.py that wire the support agent, then run the tests."
+  "task": "Write the 8 functions of main.py that check requests, run the graph and serve the bot, then run the tests."
 }

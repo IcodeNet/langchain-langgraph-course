@@ -115,24 +115,31 @@
           ]
         },
         {
-          "id": "observability-and-running-it",
-          "title": "Observability and running it",
+          "id": "observability",
+          "title": "Observability",
           "steps": [
             "14"
+          ]
+        },
+        {
+          "id": "running-it-as-a-service",
+          "title": "Running it as a service",
+          "steps": [
+            "15"
           ]
         },
         {
           "id": "capstone",
           "title": "Capstone",
           "steps": [
-            "15"
+            "16"
           ]
         },
         {
           "id": "module-recap",
           "title": "Recap: what we learned",
           "steps": [
-            "16"
+            "17"
           ]
         }
       ]

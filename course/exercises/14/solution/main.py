@@ -1,86 +1,44 @@
-"""Lesson 14: Observability and running it.
+"""Lesson 14: Observability.
 
-Run it with a model server running: `python main.py` serves the shop support bot on http://127.0.0.1:8000 and writes a trace
-of every question to `traces.jsonl` next to this file. `python main.py show` prints those traces as a tree.
+Run it with a model server running: `python main.py "Where is order ord-1002?"` asks the shop support bot one question and writes a
+trace of it to `traces.jsonl` next to this file. `python main.py show` prints every trace in that file as a tree.
 """
 
-import asyncio
-import functools
-import ipaddress
 import json
 import logging
 import re
 import sys
 import threading
 import time
-import traceback
 import uuid
-import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from http import HTTPStatus
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
-import uvicorn
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessageChunk, BaseMessage, ToolMessage
+from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.outputs import LLMResult
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langsmith.utils import tracing_is_enabled
-from starlette.applications import Starlette
-from starlette.exceptions import HTTPException
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
-from starlette.routing import Route
 
 # A small model from the Ollama library. Ollama downloads it once with `ollama pull llama3.2`.
 MODEL_NAME = "llama3.2"
 
-# Where the service listens. 127.0.0.1 is the address of your own computer ("localhost"): only programs on this computer can
-# connect to it. 8000 is a port, the number that tells the computer which program a connection is for; it is a common choice
-# for a development server and nothing special.
-HOST = "127.0.0.1"
-PORT = 8000
-
 # Where the traces go: one JSON object per line, in a file next to this one.
 TRACE_PATH = Path(__file__).with_name("traces.jsonl")
-
-# The most bytes that a request body may hold. A question is a sentence or two; a body of 4,096 bytes (4 KiB) holds far more than
-# the longest allowed message, with room for the JSON around it, and nothing close to the size that would tie the service up.
-MAX_BODY_BYTES = 4096
-
-# The most characters in one message, and the shape of a thread id (1 to 64 letters, digits, hyphens or underscores).
-MAX_MESSAGE_CHARS = 500
-THREAD_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
-
-# The most seconds that one question may take, from the request arriving to the answer ending. A model can hang, and a request
-# that never ends holds its thread's lock and a worker for ever. 30 seconds is longer than a small local model needs for a short
-# answer, and short enough that a person has not given up waiting.
-REQUEST_TIMEOUT_SECONDS = 30
 
 # The recursion limit of the agent (lesson 5): the most steps one question may take. The longest normal question here (a model call, a
 # tool, a model call, a second tool and a final model call) takes 5 steps, and each further round of tools adds 2, so 12 allows five
 # rounds of tools and still stops a loop quickly.
 RECURSION_LIMIT = 12
-
-# Settings for the server program itself: how many connections it accepts at once (more get "503 Service Unavailable"), how many
-# seconds it keeps an idle connection open, and how many seconds it waits for running requests when it is told to stop.
-# 20 connections is plenty for one laptop and keeps a flood of connections from using up its memory. 3 seconds is long enough to reuse a
-# connection for the next question, and short enough not to hold a slot for an idle one (uvicorn's own default is 5). 10 seconds
-# lets a question that is half way through finish, and does not make Ctrl+C feel stuck.
-MAX_CONNECTIONS = 20
-KEEP_ALIVE_SECONDS = 3
-SHUTDOWN_SECONDS = 10
 
 # A trace keeps at most this many characters of any text, this many items of any list or dictionary, and this many levels of
 # nesting. A trace that holds everything is large, slow and a bigger risk (see the lesson).
@@ -94,7 +52,7 @@ REDACTED = "[redacted]"
 # The keys of a record that hold ids that this lesson made, and the shape of a standard UUID (eight, four, four, four and twelve
 # hexadecimal digits, joined by hyphens). A UUID can start with two groups of digits, such as `94857231-9126-4bc7-...`, and the pattern
 # for long numbers would cut it up. A UUID holds only the digits 0 to 9 and the letters a to f, so it cannot hold a secret, and the
-# trace id that the service gives to the client has to be the one in the file.
+# trace id that `ask` prints has to be the one in the file.
 ID_KEYS = frozenset({"run_id", "parent_run_id", "trace_id"})
 UUID_SHAPE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 
@@ -153,22 +111,12 @@ SYSTEM_PROMPT = (
 # The records of a trace file must have at least these keys.
 RECORD_KEYS = ("trace_id", "run_id", "parent_run_id", "kind", "name", "started_at", "duration_ms", "status")
 
-logger = logging.getLogger("shop.service")
+logger = logging.getLogger("shop.trace")
 
 
 def make_model(name: str = MODEL_NAME) -> BaseChatModel:
     """Return a chat model that talks to Ollama on this computer, with the temperature set to 0."""
     return init_chat_model(f"ollama:{name}", temperature=0)
-
-
-class ApiError(Exception):
-    """An error that the service reports to the client: an HTTP status, a short code for programs and a message for people."""
-
-    def __init__(self, status: int, code: str, message: str) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
 
 
 class TraceFileError(ValueError):
@@ -626,350 +574,25 @@ def summarise_trace(records: list[dict[str, Any]]) -> TraceSummary:
     )
 
 
-# --- Part 4: running it as a service -------------------------------------------------------------------------------
+# --- Part 4: asking the bot with a recorder -------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class ChatRequest:
-    """A valid question: which conversation it belongs to, and what the customer said."""
+def ask(model: BaseChatModel, question: str, trace_path: Path | str = TRACE_PATH, thread_id: str = "cli") -> tuple[str, str]:
+    """Ask the bot one question with a `TraceRecorder` that writes to `trace_path`, and return the answer and the trace id.
 
-    thread_id: str
-    message: str
-
-
-@dataclass(frozen=True)
-class ChatReply:
-    """The answer, and the trace id that finds this question's records in the trace file."""
-
-    thread_id: str
-    reply: str
-    trace_id: str
-
-
-# Check the decoded JSON of a request and return a `ChatRequest`. Every failure raises `ApiError(400, "bad_request", <message>)`:
-# - the data is not a dictionary: `The body must be a JSON object with thread_id and message.`
-# - it has a key other than `thread_id` and `message`: `Unknown fields: <the extra keys, sorted, joined with ", ">.`
-# - `thread_id` is missing, is not text or does not match `THREAD_ID_PATTERN` entirely (`fullmatch`):
-#   `thread_id must be 1 to 64 letters, digits, hyphens or underscores.`
-# - `message` is missing or is not text, or is blank once stripped: `message must be text that is not blank.`
-# - the stripped message is longer than `MAX_MESSAGE_CHARS`: `message must be at most 500 characters.` (use the constant).
-# Never put the message's text in an error: it can hold a secret. The message is stripped in the `ChatRequest`.
-def parse_chat_request(data: Any) -> ChatRequest:
-    """Check the JSON of a request."""
-    if not isinstance(data, dict):
-        raise ApiError(400, "bad_request", "The body must be a JSON object with thread_id and message.")
-    extra = sorted(set(data) - {"thread_id", "message"})
-    if extra:
-        raise ApiError(400, "bad_request", f"Unknown fields: {', '.join(map(str, extra))}.")
-    thread_id = data.get("thread_id")
-    if not isinstance(thread_id, str) or not THREAD_ID_PATTERN.fullmatch(thread_id):
-        raise ApiError(400, "bad_request", "thread_id must be 1 to 64 letters, digits, hyphens or underscores.")
-    message = data.get("message")
-    if not isinstance(message, str) or not message.strip():
-        raise ApiError(400, "bad_request", "message must be text that is not blank.")
-    message = message.strip()
-    if len(message) > MAX_MESSAGE_CHARS:
-        raise ApiError(400, "bad_request", f"message must be at most {MAX_MESSAGE_CHARS} characters.")
-    return ChatRequest(thread_id, message)
-
-
-# Read the body of a request, but never more than `limit` bytes. A body can be larger than it says, or have no declared size at all
-# (a "chunked" body arrives in pieces), so check twice:
-# 1. If the `Content-Length` header is there and is not a whole number, raise `ApiError(400, "bad_request", "Content-Length is not a
-#    number.")`. If it is more than `limit`, raise `ApiError(413, "payload_too_large", "The request body is too large.")` WITHOUT
-#    reading the body.
-# 2. Read the body piece by piece with `request.stream()` (an async iterator of bytes), add up what has arrived, and raise the same 413
-#    error as soon as the total passes `limit`. Do not read the rest.
-# Return the bytes.
-async def read_body(request: Request, limit: int = MAX_BODY_BYTES) -> bytes:
-    """The request's body, or a 413 error when it is larger than `limit` bytes."""
-    declared = request.headers.get("content-length")
-    if declared is not None:
-        try:
-            size = int(declared)
-        except ValueError:
-            raise ApiError(400, "bad_request", "Content-Length is not a number.") from None
-        if size > limit:
-            raise ApiError(413, "payload_too_large", "The request body is too large.")
-    body = bytearray()
-    async for piece in request.stream():
-        body += piece
-        if len(body) > limit:
-            raise ApiError(413, "payload_too_large", "The request body is too large.")
-    return bytes(body)
-
-
-# Refuse a request that a web page in the user's browser could send from another site. Two checks, both before the body is read:
-# 1. A browser always adds an `Origin` header (the site that the page came from) to a cross-site POST, and a program such as `curl` adds
-#    none. So a request with no `Origin` is let through, and a request with an `Origin` that is not on this computer is refused with
-#    `ApiError(403, "forbidden_origin", ...)`. An origin is on this computer when its scheme is `http` or `https` and its host name is
-#    `localhost` or an address that `ipaddress.ip_address(...).is_loopback` accepts (`urlsplit(origin).hostname` gives the host).
-#    The `Origin` of a page from a file or a sandbox is the text `null`, which is not on this computer either.
-# 2. The `Content-Type` must be `application/json` (ignoring upper case and anything after a `;`, such as `; charset=utf-8`), else
-#    `ApiError(415, "unsupported_media_type", ...)`. A page can send `text/plain`, a form or a file body to any address with no
-#    permission check at all; `application/json` makes the browser first ask the server, in a **preflight** request, whether the page
-#    may send it, and this service never says yes.
-def check_browser_request(request: Request) -> None:
-    """Refuse a request from a web page on another site, and a body that is not declared as JSON."""
-    origin = request.headers.get("origin")
-    if origin is not None and not _is_local_origin(origin):
-        raise ApiError(403, "forbidden_origin", "Requests from a web page on another site are refused.")
-    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if media_type != "application/json":
-        raise ApiError(415, "unsupported_media_type", "Send the body as JSON with the header Content-Type: application/json.")
-
-
-def _is_local_origin(origin: str) -> bool:
-    try:
-        parts = urlsplit(origin)
-        host = parts.hostname
-        return parts.scheme in ("http", "https") and host is not None and (host == "localhost" or ipaddress.ip_address(host).is_loopback)
-    except ValueError:
-        return False
-
-
-async def read_chat_request(request: Request) -> ChatRequest:
-    """Check where the request came from, read its body with the size limit, decode the JSON and check it."""
-    check_browser_request(request)
-    body = await read_body(request)
-    try:
-        data = json.loads(body)
-    except ValueError:
-        raise ApiError(400, "bad_request", "The body must be valid JSON.") from None
-    return parse_chat_request(data)
-
-
-class ThreadLocks:
-    """One lock for each thread id, so that two questions on the same thread run one after the other.
-
-    A **lock** lets one task at a time into a piece of code; the others wait their turn.
-    """
-
-    def __init__(self) -> None:
-        # Locks that nobody holds or waits for are dropped, so the table does not grow with every thread id ever seen.
-        self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
-
-    def __len__(self) -> int:
-        return len(self._locks)
-
-    # An async context manager (`@asynccontextmanager`, used as `async with locks.hold(thread_id):`). Find the lock for `thread_id` in
-    # `self._locks`, or make a new `asyncio.Lock()` and keep it there. Then take the lock (`async with lock:`) and `yield`. Two
-    # threads with different ids never wait for each other.
-    @asynccontextmanager
-    async def hold(self, thread_id: str) -> AsyncIterator[None]:
-        """Wait for this thread's turn, and keep it until the block ends."""
-        lock = self._locks.get(thread_id)
-        if lock is None:
-            lock = self._locks[thread_id] = asyncio.Lock()
-        async with lock:
-            yield
-
-
-@dataclass
-class ShopService:
-    """Everything that the endpoints share. It is made once, when the app is made, and not for each request."""
-
-    graph: CompiledStateGraph
-    writer: TraceWriter
-    locks: ThreadLocks
-    timeout: float
-
-
-@dataclass(frozen=True)
-class Run:
-    """What one question needs to run the graph: its input, its config and its trace id."""
-
-    inputs: dict[str, Any]
-    config: dict[str, Any]
-    trace_id: str
-
-
-def prepare_run(service: ShopService, chat: ChatRequest) -> Run:
-    """Make the input and the config for one question: the thread, a new trace recorder, the step limit and a run id.
-
-    The run id is the trace id: LangChain gives the outermost step of the run this id, so the reply can carry it.
+    The config chooses the run id of the outermost step (`"run_id"`), and the recorder uses the same id as the trace id, so the id that
+    this returns is the run id of the top span in the file, and the file can be searched for it.
     """
     run_id = uuid.uuid4()
-    recorder = TraceRecorder(service.writer, str(run_id))
-    config = {
-        "configurable": {"thread_id": chat.thread_id},
+    recorder = TraceRecorder(TraceWriter(trace_path), str(run_id))
+    config: Any = {
+        "configurable": {"thread_id": thread_id},
         "callbacks": [recorder],
         "run_id": run_id,
         "recursion_limit": RECURSION_LIMIT,
     }
-    return Run({"messages": [{"role": "user", "content": chat.message}]}, config, str(run_id))
-
-
-TIMEOUT_ERROR = ApiError(504, "timeout", "The bot took too long to answer. Please try again.")
-
-
-# Answer one question. Make the run with `prepare_run`. Then, inside `asyncio.timeout(service.timeout)` (which covers the wait for the
-# lock as well as the run), hold the thread's lock with `service.locks.hold(chat.thread_id)` and run the graph with
-# `await service.graph.ainvoke(run.inputs, run.config)`. When the time runs out `asyncio.timeout` raises `TimeoutError`: raise
-# `TIMEOUT_ERROR` instead. Return a `ChatReply` with the text of the last message of the result's `messages`.
-async def answer_chat(service: ShopService, chat: ChatRequest) -> ChatReply:
-    """Run the graph for one question, one thread at a time, within the time limit."""
-    run = prepare_run(service, chat)
-    try:
-        async with asyncio.timeout(service.timeout):
-            async with service.locks.hold(chat.thread_id):
-                result = await service.graph.ainvoke(run.inputs, run.config)
-    except TimeoutError:
-        raise TIMEOUT_ERROR from None
-    return ChatReply(chat.thread_id, result["messages"][-1].text, run.trace_id)
-
-
-def sse_event(event: str, data: dict[str, Any]) -> str:
-    """One server-sent event: a line `event: <name>`, a line `data: <JSON>` and a blank line to end it."""
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-
-def error_response(error: ApiError) -> JSONResponse:
-    """The JSON body of an error: `{"error": {"code": ..., "message": ...}}`, with the error's status."""
-    return JSONResponse({"error": {"code": error.code, "message": error.message}}, status_code=error.status)
-
-
-# Stream one answer as server-sent events. This is an async generator: it `yield`s the text of each event (use `sse_event`). Run it
-# like `answer_chat`: `prepare_run`, then `asyncio.timeout(service.timeout)` around holding the thread's lock and streaming the graph with
-# `service.graph.astream(run.inputs, run.config, stream_mode="messages")`, which yields `(chunk, metadata)` pairs as the model
-# writes. For each chunk that is an `AIMessageChunk` with text, yield `sse_event("token", {"text": chunk.text})`. When the run ends,
-# yield `sse_event("done", {"thread_id": ..., "trace_id": ...})`. The response has already started, so an error cannot change the status
-# any more: tell the client with an `error` event and end the stream. A timeout gives `sse_event("error", {"code": "timeout",
-# "message": TIMEOUT_ERROR.message})`. Any other `Exception` goes to `log_unexpected(error)` and gives the `error` event with the
-# `code` and `message` that it returns (see `guarded`). Never put the exception's text in an event.
-async def stream_events(service: ShopService, chat: ChatRequest) -> AsyncIterator[str]:
-    """The server-sent events of one answer."""
-    run = prepare_run(service, chat)
-    try:
-        async with asyncio.timeout(service.timeout):
-            async with service.locks.hold(chat.thread_id):
-                async for chunk, _metadata in service.graph.astream(run.inputs, run.config, stream_mode="messages"):
-                    if isinstance(chunk, AIMessageChunk) and chunk.text:
-                        yield sse_event("token", {"text": chunk.text})
-        yield sse_event("done", {"thread_id": chat.thread_id, "trace_id": run.trace_id})
-    except TimeoutError:
-        yield sse_event("error", {"code": TIMEOUT_ERROR.code, "message": TIMEOUT_ERROR.message})
-    except Exception as error:
-        internal = log_unexpected(error)
-        yield sse_event("error", {"code": internal.code, "message": internal.message})
-
-
-def log_unexpected(error: BaseException) -> ApiError:
-    """Log an error that nobody planned for, with secrets removed, and return the safe error to send to the client.
-
-    The log line holds an error id and the redacted traceback. The client gets only the id, so that it can quote it and the operator
-    can find the line. The client never gets the error's text or a traceback: both can hold secrets, file paths and code.
-    """
-    error_id = uuid.uuid4().hex[:12]
-    details = "".join(traceback.format_exception(error))
-    logger.error("Unexpected error %s: %s", error_id, redact_text(details))
-    return ApiError(500, "internal_error", f"Something went wrong on our side. Error id: {error_id}.")
-
-
-Endpoint = Callable[[Request], Awaitable[Response]]
-
-
-# Wrap an endpoint so that it never lets an error out. Return an `async def` that calls `await endpoint(request)` and returns its response,
-# with `@functools.wraps(endpoint)` so that it keeps the endpoint's name. An `ApiError` becomes `error_response(error)`. Any other
-# `Exception` becomes `error_response(log_unexpected(error))`. (An error that escapes to Starlette is logged by the server program with
-# its text and traceback, secrets included, and shown to the client when the app runs in debug mode; this is why it is caught here.)
-def guarded(endpoint: Endpoint) -> Endpoint:
-    """The endpoint, with its errors turned into safe JSON responses."""
-
-    @functools.wraps(endpoint)
-    async def wrapper(request: Request) -> Response:
-        try:
-            return await endpoint(request)
-        except ApiError as error:
-            return error_response(error)
-        except Exception as error:
-            return error_response(log_unexpected(error))
-
-    return wrapper
-
-
-async def health_endpoint(request: Request) -> Response:
-    """`GET /health`: says that the service is running. It does not call the model, so it does not show that the model is up."""
-    return JSONResponse({"status": "ok"})
-
-
-async def chat_endpoint(request: Request) -> Response:
-    """`POST /chat`: one question in, one answer out."""
-    chat = await read_chat_request(request)
-    reply = await answer_chat(request.app.state.shop, chat)
-    return JSONResponse({"thread_id": reply.thread_id, "reply": reply.reply, "trace_id": reply.trace_id})
-
-
-async def stream_endpoint(request: Request) -> Response:
-    """`POST /chat/stream`: one question in, the answer out as server-sent events as the model writes it."""
-    chat = await read_chat_request(request)
-    events = stream_events(request.app.state.shop, chat)
-    return StreamingResponse(events, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
-
-
-async def http_error_handler(request: Request, error: Exception) -> Response:
-    """Turn Starlette's own errors (a path that does not exist, a wrong method) into the same JSON body as ours."""
-    assert isinstance(error, HTTPException)
-    phrase = HTTPStatus(error.status_code).phrase
-    response = error_response(ApiError(error.status_code, "http_error", phrase))
-    response.headers.update(error.headers or {})
-    return response
-
-
-# Build the application. `Starlette(...)` with `debug=False` (debug mode sends the traceback of an error to the client), these routes, each
-# endpoint wrapped in `guarded`, and `exception_handlers={HTTPException: http_error_handler}`:
-# - `/health` with GET, `health_endpoint`
-# - `/chat` with POST, `chat_endpoint`
-# - `/chat/stream` with POST, `stream_endpoint`
-# Make ONE checkpointer (`checkpointer`, or a new `InMemorySaver()` when it is `None`) and ONE graph with `make_bot(model, saver)`, and
-# keep them for the life of the app in `app.state.shop`, as a `ShopService` with a `TraceWriter(trace_path)`, a new `ThreadLocks()`
-# and the timeout. A graph or a checkpointer made inside an endpoint would forget every conversation after one request.
-def create_app(
-    model: BaseChatModel,
-    trace_path: Path | str = TRACE_PATH,
-    *,
-    timeout: float = REQUEST_TIMEOUT_SECONDS,
-    checkpointer: BaseCheckpointSaver | None = None,
-) -> Starlette:
-    """The shop support service as an ASGI application."""
-    app = Starlette(
-        debug=False,
-        routes=[
-            Route("/health", guarded(health_endpoint), methods=["GET"]),
-            Route("/chat", guarded(chat_endpoint), methods=["POST"]),
-            Route("/chat/stream", guarded(stream_endpoint), methods=["POST"]),
-        ],
-        exception_handlers={HTTPException: http_error_handler},
-    )
-    saver = InMemorySaver() if checkpointer is None else checkpointer
-    app.state.shop = ShopService(make_bot(model, saver), TraceWriter(trace_path), ThreadLocks(), timeout)
-    return app
-
-
-# Make the settings for the server program (uvicorn). Refuse any host that is not on this computer: `localhost`, or an address that
-# `ipaddress.ip_address(host).is_loopback` accepts (`127.0.0.1`, `::1`). Anything else, including `0.0.0.0` (every network card of this
-# computer) and a name that is not an address, raises `ValueError` with `Refusing to listen on <host>: only this computer may connect.
-# Use 127.0.0.1.` Otherwise return `uvicorn.Config(app, host=host, port=port, ...)` with `access_log=False` (the access log is the line
-# that the server writes for every request; it holds the whole address, including the query string after the `?`, which may hold a
-# secret), `limit_concurrency=MAX_CONNECTIONS`, `timeout_keep_alive=KEEP_ALIVE_SECONDS` and
-# `timeout_graceful_shutdown=SHUTDOWN_SECONDS`. Making a `Config` opens nothing.
-def server_config(app: Starlette, host: str = HOST, port: int = PORT) -> uvicorn.Config:
-    """The settings for serving the app on this computer only."""
-    try:
-        local = host == "localhost" or ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        local = False
-    if not local:
-        raise ValueError(f"Refusing to listen on {host}: only this computer may connect. Use {HOST}.")
-    return uvicorn.Config(
-        app,
-        host=host,
-        port=port,
-        access_log=False,
-        limit_concurrency=MAX_CONNECTIONS,
-        timeout_keep_alive=KEEP_ALIVE_SECONDS,
-        timeout_graceful_shutdown=SHUTDOWN_SECONDS,
-    )
+    result = make_bot(model, InMemorySaver()).invoke({"messages": [{"role": "user", "content": question}]}, config)
+    return result["messages"][-1].text, str(run_id)
 
 
 def main() -> None:
@@ -982,9 +605,10 @@ def main() -> None:
             "service, without the redaction of this lesson. Unset LANGSMITH_TRACING, LANGSMITH_TRACING_V2, LANGCHAIN_TRACING and "
             "LANGCHAIN_TRACING_V2 (any of them set to true switches it on) and start again."
         )
-    app = create_app(make_model())
-    print(f"Serving on http://{HOST}:{PORT} (only this computer can connect). Press Ctrl+C to stop.")
-    uvicorn.Server(server_config(app)).run()
+    question = " ".join(sys.argv[1:]) or "Where is order ord-1002?"
+    reply, trace_id = ask(make_model(), question, TRACE_PATH)
+    print(reply)
+    print(f"Trace id: {trace_id}. Run `python main.py show` to see the tree of every question in {TRACE_PATH.name}.")
 
 
 if __name__ == "__main__":
