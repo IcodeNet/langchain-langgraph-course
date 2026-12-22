@@ -529,7 +529,9 @@ def _error_message(call: Mapping[str, Any], text: str) -> ToolMessage:
 #    amount. It must not be more than the order's `total_pence`: otherwise answer with the error
 #    `The refund cannot be more than the order total of <total as pounds>.` An order that is already in the ledger is answered with the error
 #    `Order <id> has already been refunded.`
-# 4. An amount of `AUTO_REFUND_LIMIT_PENCE` or less is paid at once. A larger one asks a person: build a dictionary with the keys
+# 4. A refund of the whole order (no amount, or an amount equal to `total_pence`) of `AUTO_REFUND_LIMIT_PENCE` or less is paid at once.
+#    A larger one asks a person, and so does every part refund (an amount that is not the order's total), however small: a small model
+#    that has read "£75.00" may write 75 and mean pounds, and only a person can tell. To ask, build a dictionary with the keys
 #    `question` (`Approve a refund of <amount as pounds> for order <id>?`), `order_id`, `amount_pence`, `item`, `customer_id` and `options`
 #    (`["approve", "edit", "reject"]`) and call `interrupt(request, response_schema=ReviewDecision)`. The graph stops there; when a person
 #    resumes it, `interrupt` returns their answer as a `ReviewDecision`. If `check_decision(decision, total)` finds a problem, ask again
@@ -751,7 +753,9 @@ def normalise(text: str) -> str:
 # No phrases, or a phrase that is empty after `normalise`, raises `ValueError("Give at least one phrase.")` or `ValueError("A phrase must
 # not be empty.")`, because "" is inside every text and an empty list is true for every answer. One text instead of a list raises
 # `TypeError("phrases must be a list of texts, not one text.")`, because looping over a text gives its letters. It is a substring
-# check: "It is not on its way" holds "on its way", so use a rubric when the meaning matters (lesson 13).
+# check: "It is not on its way" holds "on its way", so use a rubric when the meaning matters (lesson 13). One rule keeps numbers whole:
+# the phrase must not have a digit (0 to 9) just before it or just after it, so "19.99" is found in "£19.99" and not in "£119.99" or
+# "19.995", and "30 day" in "30 days" and not in "130 days". Use `re.search(f"(?<![0-9]){re.escape(phrase)}(?![0-9])", text)`.
 def contains(answer: str, phrases: Sequence[str]) -> float:
     """Score 1.0 when the answer holds every phrase."""
     raise NotImplementedError("Not implemented: contains")

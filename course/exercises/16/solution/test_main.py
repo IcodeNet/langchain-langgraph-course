@@ -618,15 +618,51 @@ def test_turn_tools_reads_the_tool_names_since_the_last_customer_message():
 # --- Human approval and paying ---------------------------------------------------------------------------------------------
 
 
-def test_a_refund_of_the_limit_or_less_is_paid_at_once_for_the_amount_asked():
-    bot = a_bot(refund_call("ord-1004", AUTO_REFUND_LIMIT_PENCE), "Refunded.")
-    result = say(bot, "Refund ord-1004 up to the limit.")
-    assert result.status == "answered"
-    assert bot.ledger == [("ord-1004", 5000)]
-    assert tool_answers(bot)[0].content == "Refund of £50.00 issued for order ord-1004."
+def test_a_full_refund_of_the_limit_or_less_is_paid_at_once(monkeypatch):
+    monkeypatch.setitem(ORDERS, "ord-3000", {"owner": CUSTOMER, "item": "cup", "total_pence": AUTO_REFUND_LIMIT_PENCE, "delivered_days_ago": 3})
+    for args in ({"order_id": "ord-3000", "amount_pence": AUTO_REFUND_LIMIT_PENCE}, {"order_id": "ord-3000"}):
+        bot = a_bot(tool_call_message("issue_refund", args), "Refunded.")
+        result = say(bot, "Refund ord-3000 up to the limit.")
+        assert result.status == "answered", args
+        assert bot.ledger == [("ord-3000", 5000)], args
+        assert tool_answers(bot)[0].content == "Refund of £50.00 issued for order ord-3000.", args
     bot = a_bot(refund_call("ord-1001", 1999), "Refunded.")
     say(bot, "Refund ord-1001")
     assert bot.ledger == [("ord-1001", 1999)]
+
+
+def test_a_full_refund_one_penny_over_the_limit_waits_for_a_person(monkeypatch):
+    monkeypatch.setitem(ORDERS, "ord-3001", {"owner": CUSTOMER, "item": "cup", "total_pence": AUTO_REFUND_LIMIT_PENCE + 1, "delivered_days_ago": 3})
+    bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-3001"}), "unused")
+    result = say(bot, "Refund ord-3001")
+    assert result.status == "waiting" and bot.ledger == []
+    assert result.questions[0]["question"] == "Approve a refund of £50.01 for order ord-3001?"
+
+
+def test_a_part_refund_always_waits_for_a_person_however_small():
+    # A small model that has read "£75.00" may write 75 or "75" in the field for pence and mean pounds. Paid at once, that is 75p,
+    # and the order then counts as refunded. Any amount that is not the order's total goes to a person.
+    for amount in (75, "75", 1):
+        bot = a_bot(refund_call("ord-1004", amount), "unused")
+        result = say(bot, "Please refund order ord-1004.")
+        assert result.status == "waiting" and bot.ledger == [], amount
+        (request,) = result.questions
+        assert request["amount_pence"] == int(amount), amount
+        assert request["question"] == f"Approve a refund of {pounds(int(amount))} for order ord-1004?", amount
+    # The person sees £0.75 and puts it right with an edit: the whole £75.00 is paid, once.
+    bot = a_bot(refund_call("ord-1004", 75), "Refunded £75.00.")
+    say(bot, "Please refund order ord-1004.")
+    assert decide(bot.graph, CUSTOMER, "c1", parse_answer("edit 75.00")).status == "answered"
+    assert bot.ledger == [("ord-1004", 7500)]
+    # Or approves the part refund that was asked, or rejects it.
+    bot = a_bot(refund_call("ord-1001", 500), "Refunded £5.00.")
+    say(bot, "Refund £5 of ord-1001")
+    decide(bot.graph, CUSTOMER, "c1", {"action": "approve"})
+    assert bot.ledger == [("ord-1001", 500)]
+    bot = a_bot(refund_call("ord-1004", "75"), "Not refunded.")
+    say(bot, "Please refund order ord-1004.")
+    decide(bot.graph, CUSTOMER, "c1", {"action": "reject", "reason": "Amount looks like pounds"})
+    assert bot.ledger == []
 
 
 def test_a_refund_of_one_penny_over_the_limit_waits_for_a_person_and_pays_nothing():
@@ -1031,6 +1067,15 @@ def test_normalise_ignores_hyphens_curly_apostrophes_and_short_forms():
     assert contains("It can't be returned.", ["cannot be returned"]) == 1.0
 
 
+def test_contains_keeps_numbers_whole():
+    assert contains("A refund of £19.99 was issued.", ["19.99"]) == 1.0
+    assert contains("19.99", ["19.99"]) == 1.0
+    assert contains("A refund of £119.99 was issued.", ["19.99"]) == 0.0
+    assert contains("A refund of £19.995 was issued.", ["19.99"]) == 0.0
+    assert contains("Return it within 130 days.", ["30 day"]) == 0.0
+    assert contains("It is not on its way", ["on its way"]) == 1.0  # text that is not a number is still a substring check
+
+
 def test_trajectory_match_strict_and_not_strict():
     assert trajectory_match(["a", "b"], ["a", "b"]) == 1.0
     assert trajectory_match(["a", "b", "c"], ["a", "b"]) == 0.0  # strict: an extra call fails
@@ -1093,6 +1138,11 @@ def test_the_golden_set_checks_the_facts_and_not_the_wording_of_a_small_model():
     results = evaluate(scripted_ask(wrong), runs=1)
     failed = {r.case_id: [c.name for c in r.checks if not c.passed] for r in results if not r.passed}
     assert failed == {"policy": ["contains"], "small-refund": ["tool_results"]}
+    # The right refund, reported with the wrong amount, fails the phrase check.
+    misreported = dict(scripts)
+    misreported["Please refund order ord-1001."] = [tool_call_message("issue_refund", {"order_id": "ord-1001"}), "Refunded £119.99."]
+    results = evaluate(scripted_ask(misreported), runs=1)
+    assert {r.case_id: [c.name for c in r.checks if not c.passed] for r in results if not r.passed} == {"small-refund": ["contains"]}
 
 
 def test_report_lines_give_each_case_each_failed_run_and_the_total():

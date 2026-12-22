@@ -122,7 +122,7 @@ An exit code of 0 in the report means the program ran to the end, not that the a
 
 ## Reporting a problem
 
-In the workshop, the flag in each step header (**Report a problem with this step**) opens a new issue with the step, track and versions filled in. You can also open one from the repository's **Issues** tab (the repository is private, so you need to be signed in with access to it). Never include keys, tokens or connection strings.
+In the workshop, the flag in each step header (**Report a problem with this step**) opens a new issue with the step, track and versions filled in. You can also open one from the repository's **Issues** tab (you need to be signed in to GitHub). Never include keys, tokens or connection strings.
 
 ## For authors
 

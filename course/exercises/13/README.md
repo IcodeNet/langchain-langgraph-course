@@ -167,15 +167,6 @@ explanation: >-
   rate can pass while one case gets worse, so the cases are also compared with a baseline (find_regressions).
 ```
 
-```question
-id: unknown-order
-prompt: The tool's error for an unknown order says only that it was not found and to check the id. Why does it not list the orders that exist, which would help the model correct itself?
-answer: A list of real ids gives a small model something else to answer about, so it may describe one of those orders instead of saying that the order was not found, which is a made-up answer. In a real shop the list would also show one customer the orders of other customers.
-explanation: >-
-  An error message is text that the model reads and acts on, like any tool result. A helpful error says what went wrong and what
-  to do next without handing over data that the question did not ask for. The test checks that the message names no order.
-```
-
 ## Hands-on
 
 Open **Your code**. This lesson has two more files in the folder: `golden_set.json` is the golden set (read it first, it is short) and `pytest.ini` keeps the starter's output short. In `main.py`, the settings (`MODEL_NAME`, `GOLDEN_PATH`, `ORDERS`, `RETURN_WINDOW_DAYS`, `OFF_TOPIC_ANSWER`, `SYSTEM_PROMPT`, `RECURSION_LIMIT`, `RUNS_PER_CASE`, `MIN_PASS_RATE`, `REGRESSION_TOLERANCE`, `RUBRIC_MIN`, `RUBRIC_MAX`, `RUBRIC_PASS_SCORE`, `JUDGE_PROMPT`, `SENSITIVE_DETECTORS`, `CASE_KEYS`, `FILE_KEYS`), `make_model`, the classes (`GoldenCase`, `GoldenSet`, `BotReply`, `Check`, `RunResult`, `JudgeError`, `EvalFailedError`), the shop's `can_return`, `ORDER_ID_SHAPE`, `order_status`, `return_check`, `make_tools`, `make_bot`, `ask_bot`, `rubric_prompt`, `percent_pair` (which writes two percentages so that they differ), `clean_order_id`, `failure_lines` and the helpers of `SENSITIVE_DETECTORS` (`luhn_valid`, `has_phone_number` and `has_card_number`) are written for you. Write fifteen functions. The tests are the specification, so read `test_main.py` first: it is also the example of how to test an LLM app, and the comments above each group of tests name the layer. Read the comment above each function too.
