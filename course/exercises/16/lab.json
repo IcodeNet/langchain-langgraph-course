@@ -1,9 +1,8 @@
 {
   "schemaVersion": 1,
-  "title": "Recap: what we learned",
-  "description": "What each of the 15 steps of Module 1 solved and what changes in production, with check questions and the module's further reading in one place. No hands-on.",
+  "title": "Capstone",
+  "description": "Build one support agent for a shop that answers policy questions from documents, looks up orders with tools, remembers customers across conversations, pauses for a person before a large refund, stops itself when it loops, is scored against a small golden set, and writes a redacted trace, with tests that need no model and no network.",
   "runtime": "python",
-  "entry": "notes.md",
-  "isRecap": true,
-  "task": "Read the recap and note your takeaways in notes.md, then go on. This step has no tests to run."
+  "entry": "main.py",
+  "task": "Write the 17 functions of main.py that wire the support agent, then run the tests."
 }

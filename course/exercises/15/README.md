@@ -1,231 +1,188 @@
-# Capstone
+# Running it as a service
 
 ## Concept
 
-You have built the parts of a support bot one at a time. This lesson, the **capstone** (the last piece of a course, which puts the earlier pieces together in one finished thing), builds the whole bot for the shop: **one graph** that answers questions about the shop's policies from its documents, looks up orders with tools, remembers customers between conversations, pauses for a person before it pays a large refund, stops itself when it goes round in circles, is scored against a small list of questions, and writes a trace that holds no secrets.
+Lesson 14 made the shop support bot observable: a callback handler writes a redacted trace of every step. So far the bot has still run only inside a test or a terminal. This lesson **runs** it as a small web service on your own computer, so that other programs can send it questions, and it writes a trace of every question with lesson 14's recorder, which `main.py` holds, written for you.
 
-Nothing here is new in kind, apart from two small LangGraph helpers that Part 2 explains, `ToolNode` and `InjectedState`. Each skill comes from an earlier lesson, copied into this lesson's `main.py` in a simpler form, because a lesson never imports another lesson. What is new is how the parts fit, and the **seams**: the places where one part hands work to another, where most real faults hide. A refund tool that is safe on its own is not safe if the graph can reach it without the approval step. A memory that is correct for one customer is not correct if two customers can share a conversation by choosing the same name. So most of the lesson is about those joins, and every one of them has a test.
+A **service** is a program that waits for requests and answers them. Starlette, a small web library, describes the service as an **ASGI** application (ASGI is the standard way for a Python web application and a web server program to talk to each other; the application is a function, and the server calls it for every request). The server program is **uvicorn**. The service has three **endpoints** (an endpoint is one address that a client can send a request to, with the work that answers it):
 
-| Skill | Lesson | Where it is in this one |
-|---|---|---|
-| Answer from documents (RAG, retrieval-augmented generation: look up the passages that match, then answer from them) | 7 | the `search_policy` tool, `retrieve` |
-| Tools the model can call | 4 and 5 | `order_status`, `return_check` and `issue_refund` |
-| A graph with state, nodes and edges | 8 | `build_support_graph` |
-| Memory across conversations (a store) and inside one (a checkpointer) | 9 | `remember_node`, the facts in the system prompt |
-| A person approves before a risky step (`interrupt`) | 10 | the `refund` node |
-| A hop limit that ends a loop, and a recursion limit | 11 | `MAX_STEPS`, `RECURSION_LIMIT` |
-| Scoring against a golden set, with a trajectory check | 13 | `GOLDEN_CASES`, `evaluate` |
-| A redacted trace | 14 | `TraceRecorder`, `TraceWriter` |
+- `GET /health` says that the service is running;
+- `POST /chat` takes a thread id and a message and returns the bot's answer;
+- `POST /chat/stream` takes the same and sends the answer back piece by piece as **server-sent events**, a plain-text format in which the server keeps one response open and writes events into it as they happen, so a screen can show words while the model is still writing.
+
+A service has dangers that a script does not, and this lesson is about them: who can connect, how big a request can be, how long a question may take, whether two questions on one conversation collide, what an error tells the person who caused it, and how to keep **secrets** (passwords, keys, tokens, and personal data such as an email address) out of the logs as well as the trace. The trace is redacted by lesson 14's `redact_value`; the service's own log lines go through `redact_text`.
+
+Three words in the picture below need a short explanation first. **Localhost** is your own computer talking to itself: a service that listens there can be reached only by programs on your computer, and that includes a web page open in your browser (see the Theory). A **checkpointer** (lesson 9) is the object that saves each conversation, so that the bot remembers the earlier messages of a thread. A **lock** lets one question at a time into a piece of code, so a second question on the same conversation waits for its turn and the two do not overwrite each other's saved messages.
 
 ```text
-ONE QUESTION THROUGH THE SUPPORT GRAPH
+ONE QUESTION, FROM THE CUSTOMER TO THE TRACE FILE
 
- ask(customer, conversation, question)
-   thread = "customer/conversation"      the run id is also the trace id      recursion limit 25
-        │
-        ▼
-    remember ──────► agent ◄───────────────────────────────────────────┐
-    (saves the        the model, with four tools; the system           │
-     customer's       prompt holds what the shop knows                 │
-     facts)           about this customer                              │
-                        │                                              │
-                        ├─ a plain answer ──────────────────────────► END
-                        ├─ search_policy, order_status, return_check ─► tools ────────┤
-                        ├─ issue_refund ─► refund ─┬─ £50 or less ─► pay ─────────────┤
-                        │                          └─ over £50 ─► PAUSE for a person ─┘
-                        │                                          approve, edit or reject
-                        └─ 6 model calls used, or an empty reply ──► escalate ──────► END
+ customer ──POST /chat──►  checks   ──►  one lock  ──►  the graph  ──► reply (JSON)
+ (localhost)               size,          per thread    (agent, tools,
+                           shape,         time limit     one shared
+                           thread id                     checkpointer)
+                                                           │
+                              callbacks: the same run id ──┤
+                                                           ▼
+                                  TraceRecorder  ──►  redact  ──►  traces.jsonl
+                                                                      │
+                                         read_trace ► build_tree ► render_tree
+                                                                      ▼
+                                       chain LangGraph 14.0 ms ok
+                                         chain tools 2.3 ms ok
+                                           tool order_status 0.7 ms ok
+
+THE LAYERS OF THE SERVICE, from outside to inside
+ uvicorn          listens on 127.0.0.1 only, caps open connections, no access log
+ your app         browser checks (Origin, JSON only), body-size limit, request checks, JSON errors, no tracebacks
+ per-thread lock  two questions on one conversation take turns
+ time limit       a question that hangs ends with a clear error
+ the graph        the agent of lesson 5, with the checkpointer of lesson 9
+ the recorder     redacts, then writes
 ```
-
-The `agent` node has no edges out. It returns a `Command` (lesson 11), which names the node that runs next and says what to add to the state, and `route_after_agent` picks that node from the model's reply. Every other node goes back to `agent` by a plain edge, except `escalate`, which ends the run.
 
 ## Theory
 
-**What was checked.** Everything below was checked by running it against the installed packages: `langchain` 1.7.1, `langgraph` 1.3.5, `langchain-core` 1.9.6, `langchain-ollama` 1.2.0 and `pydantic` 2.14.4. Nothing was added to `requirements.lock` for this lesson. The tests run on Python 3.11 and 3.13.
+**What was checked.** Everything below was checked by running it against the installed packages: `langchain` 1.7.1, `langgraph` 1.3.5, `langchain-core` 1.9.6, `starlette` 1.11.2, `uvicorn` 0.58.0, `httpx` 0.29.0 and `langsmith` 0.18.2. You did not install Starlette, uvicorn or httpx by hand: they arrive as dependencies of other packages in `requirements.lock` (the `mcp` package needs Starlette and uvicorn; `langchain-core` and `mcp` need `httpx`, and so does `ollama`, the package that `langchain-ollama` uses). Nothing was added for this lesson.
 
-### Part 1: policy questions (lesson 7)
+### The tracing that this lesson reuses
 
-`build_policy_store` turns the four policy documents into an `InMemoryVectorStore` with one `embed_documents` call. An **embedding** is a list of numbers that stands for the meaning of a text, and the store finds the documents whose numbers are closest to a question's. Lesson 7 splits long documents into chunks. These four are one short paragraph each, so each is kept whole.
+Parts 1 to 3 of `main.py` are lesson 14's code, written for you: `redact_text`, `redact_value`, `TraceWriter`, `TraceRecorder`, `read_trace`, `build_tree`, `render_tree` and `summarise_trace`. The service makes one `TraceWriter` when the app is made, and a new `TraceRecorder` for every question (in `prepare_run`), with a new run id that is also the question's **trace id**: LangChain gives the outermost step the `run_id` of the config, so the trace id that the service returns to the client is the run id of the top span in `traces.jsonl` (lesson 14, "Where the run id comes from"). Two things from lesson 14 matter more here. The recorder's hooks run on a worker thread when the graph runs with `ainvoke`, and many questions can run at once, so `TraceWriter` takes a lock. And when a question runs out of time, the recorder is told with `CancelledError`, so the trace shows where the time went.
 
-`retrieve` asks the store for the `TOP_K` (2) closest documents and keeps only those whose **similarity score** (how close two embeddings are, from 0 to 1 here) is at least `MIN_SCORE` (0.15). A question that matches nothing gets an empty list, and the search tool then returns `REFUSAL` and does not guess. The tests use `BagOfWordsEmbeddings`, which counts words and does not understand meaning. With it, the question "What is your returns policy?" finds the returns document at a score of 0.20, "Do you give support by phone?" finds the contact document at 0.52, and "Can I swap it for another colour?" finds nothing at all, because it shares no word with any document. A real embedding model such as `nomic-embed-text` places that question near the returns policy, and its scores need their own `MIN_SCORE`: print them and choose it, as lesson 7 shows.
+### Running it as a service
 
-Retrieved text is **untrusted**: a document may contain a sentence that looks like an instruction. The system prompt tells the model that passages and tool results are data, and the graph gives the model no tool that can do harm on the strength of a passage alone: the only tool that moves money goes through the approval step below.
+**Who can connect: localhost.** A server listens on an **address** and a **port**. The address `127.0.0.1` is **localhost**: your own computer talking to itself, which no other computer can reach. The port is a number that tells your computer which program a connection is for. The address `0.0.0.0` means "every network card of this computer", so anyone who can reach your computer (the café's Wi-Fi, a coworker, the internet if a router passes the port through) can send the bot a question, and this service has no login. `server_config` raises `ValueError` for any host that is not `localhost` or a loopback address (`127.0.0.1`, `::1`). Making a `uvicorn.Config` opens nothing, so the tests check it without a socket. To open the service to other people on purpose you would first add a login, a **proxy** (a program that sits in front of your service, receives the requests from the internet and passes them on, and can add TLS, the encryption of `https`) and **rate limits** (a cap on how many requests one client may send in a minute, so that one client cannot use up all the model's time); this lesson does not cover that.
 
-### Part 2: orders, and who may see what
+**A web page in your browser is a program on your computer too.** Localhost keeps other computers out. It does not keep out a web page that you open in your own browser: the browser runs on your computer, and a page from any site can ask it to send a request to `http://127.0.0.1:8000`. The page cannot read the answer (browsers hide answers from other sites), but the request still arrives, the model runs and the conversation changes. Seen: a `POST` with the content type `text/plain` and a body that held valid JSON got `200`. `check_browser_request` closes this with two checks, which run before the body is read:
 
-Two tools look up orders, `order_status` and `return_check`. Each order has an **owner**, the customer who bought it. **Authorisation** is deciding what a given customer may see or do (it is a different job from **authentication**, which is finding out who the customer is; this lesson trusts the customer id that the program passes in, and a real service signs the customer in, see the end of the lesson). The tools must not show customer A's order to customer B.
+- **The content type must be `application/json`**, or the answer is `415 Unsupported Media Type`. A web page can send a plain-text, form or file body to any address with no permission check at all. To send `application/json` the browser must first send a **preflight** request: a question, sent before the real request, that asks the server whether a page from that other site may send it. The real request goes ahead only when the answer says yes, and this service never says yes, so a web page can never get a JSON request through. A program such as `curl` sends no preflight and is not affected.
+- **An `Origin` header must name this computer, when there is one.** A browser puts an `Origin` header (the site that the page came from, for example `https://evil.example`) on every cross-site `POST`. An `Origin` whose host is not `localhost`, `127.0.0.1` or `::1`, or is the text `null` (which sandboxed pages send), gets `403 Forbidden`. A request with no `Origin`, as from `curl`, still works. This also stops a page whose own name has been made to point at `127.0.0.1`.
 
-The model must not decide whose order to look up, so the customer id does not come from the model. That is the job of the first new helper. **`InjectedState`** (from `langgraph.prebuilt`) is a marker that you put on a tool argument with `Annotated`, the same way that lesson 8 puts a reducer on a state key. It means "do not ask the model for this argument: take it from the graph's state when the tool runs". `InjectedState("customer_id")` takes the one key `customer_id`; `InjectedState` with no key passes the whole state. A tool argument marked `Annotated[str, InjectedState("customer_id")]` is therefore **injected**: LangGraph fills it in from the graph's state, and it is left out of the schema that the model sees. The node that does the filling in is `ToolNode`, below. Checked by running it: the schema of `order_status` has one property, `order_id`; and when a scripted model called the tool with an extra `customer_id` of another customer, the tool still ran as the customer of the run and answered `Unknown order 'ord-2001'.` An order that belongs to someone else gives exactly the same answer as an order that does not exist, so a customer cannot find out which order ids exist by trying them.
+Neither check is a login: any program on your computer can still send requests.
 
-The second new helper is **`ToolNode`** (also from `langgraph.prebuilt`), LangGraph's ready-made node that runs tool calls. You give it a list of tools and add it to a graph like any other node. When it runs, it reads the last message in the state's `messages`, runs each tool call in that message, fills in the injected arguments from the state, and returns one `ToolMessage` for each call. It is the same node that `create_agent` builds for its `tools` step in lesson 5; here it sits in a graph of your own, so that a refund can take a different path through the approval step. `ToolNode([...], handle_tool_errors=True)` turns a `ToolException` into a `ToolMessage` with the status `error`, so the model is told ("Unknown order") and the run carries on, as the `tools` node of `create_agent` does for a tool built with `handle_tool_error=True` (lessons 5 and 13).
+**Request size.** uvicorn's `Config` has no setting for the size of a request body (read its signature: there is none). Without a limit, one client can send a gigabyte and your program reads it into memory. `read_body` checks twice. First the `Content-Length` header, which declares the size: over the limit means `413 Payload Too Large` before a byte is read. But a **chunked** body, which arrives in pieces with no declared size, has no such header (seen: the header is `None` when a client sends an iterator), so the second check counts the bytes as they arrive and stops as soon as the total passes the limit. The limit is 4,096 bytes; the message limit is 500 characters; the thread id is 1 to 64 letters, digits, hyphens or underscores. `parse_chat_request` refuses everything else with a short message that never repeats what the client sent, because it may be a secret.
 
-Read more: [Tools](https://docs.langchain.com/oss/python/langchain/tools) in the LangChain documentation. The full description of each helper is also in its docstring, the documentation written inside the package: in the course's virtual environment, run `python -m pydoc langgraph.prebuilt.ToolNode` or `python -m pydoc langgraph.prebuilt.InjectedState`.
+**The server's own settings.** `server_config` gives uvicorn four numbers, each with a reason. At most 20 connections at once (more get `503 Service Unavailable`): plenty for one laptop, and a flood of connections cannot use up its memory. An idle connection is kept open for 3 seconds: long enough to be reused for the next question, short enough not to hold a slot for a client that has gone quiet (uvicorn's own default is 5). A running question gets 10 seconds to finish when the server is told to stop, so that Ctrl+C neither cuts a question off at once nor feels stuck. The access log is off, as below.
 
-### Part 3: memory (lesson 9)
+**Time limits.** `asyncio.timeout(seconds)` cancels the work when the time is up, and `answer_chat` turns that into `504 Gateway Timeout`. The limit is 30 seconds: longer than a small local model needs for a short answer, and short enough that a person has not given up waiting. The agent's own step limit is 12: the longest normal question takes 5 steps (a model call, two tool calls one after the other and the last model call), each further round of tools adds 2, so 12 allows five rounds of tools and still stops a loop quickly. Two traps, both seen: (1) the model call of the scripted fake is plain blocking Python, which LangChain runs on a worker thread. Cancelling the request does not stop a thread: the request ends at once with 504, but the thread carries on until the model returns. A time limit frees the client and the lock; it does not free the work. (2) The checkpointer saved the customer's message before the model was called, so after a timeout the thread's history ends with a question that has no answer (the state showed only the `HumanMessage`). The next question on that thread arrives after it. The time limit also covers the wait for the thread's lock, so a question queued behind a hung one gives up too.
 
-The graph has two memories, and they answer different questions. The **checkpointer** (`InMemorySaver`) saves each conversation under its **thread id**, so a customer's second message in the same conversation sees the first. The **store** (`InMemoryStore`) holds **facts** about a customer, filed under a **namespace** (a tuple of labels, like the folders of a path) `("customers", <customer id>)`, so a new conversation of the same customer still knows their name.
+**One checkpointer, shared.** Lesson 9's checkpointer saves each thread's conversation under its thread id. The service makes **one** `InMemorySaver` and **one** graph when the app is made, and every request uses them. A checkpointer made inside the request would be empty each time, and the bot would forget the conversation after one question (a test builds two bots with two savers and shows that the second sees only its own question). `InMemorySaver` loses everything when the program stops, which is fine on a laptop. A service that must remember across restarts needs a database-backed saver, such as the Postgres saver that lesson 9 names, which is **not installed** in this course.
 
-The `remember` node runs first in every question. It finds the facts in the customer's message with two small patterns (a name, and a preferred delivery time) and saves them. The `agent` node reads the customer's facts and puts them at the end of the system prompt: `What you know about this customer: delivery: evening; name: Sam.` Only those two shapes are saved, so a customer cannot write a long instruction into a memory that every later question reads. They are saved before the model is called, so the model sees a fact in the same question that stated it.
+**Per-thread state and the lock.** Different thread ids never see each other's messages (a test checks what the model was sent). The same thread id needs more care. Two questions on one conversation at the same moment both load the same saved history, both add to it, and the second save overwrites the first. The right history is `human, ai, human, ai`. Seen: with no lock, two simultaneous questions, "first" and "second", gave a different outcome from run to run and from one Python version to another, and every outcome was wrong. In 30 runs, Python 3.13 gave `human, human, ai` 17 times and `human, ai` 13 times, and Python 3.11 gave `human, ai` 29 times and `human, human, ai` once; either way at least one message or answer was lost. With the lock the history was right in all 30 runs on both versions. `ThreadLocks` gives each thread id its own `asyncio.Lock`, so the questions take turns, and drops a lock when nobody holds it, so the table does not grow with every thread id ever used. This lock works inside one process. Two copies of the service would need a lock in the database.
 
-Two things keep customers apart, and each has a test. The facts are filed under the customer's id (a store shared by all customers with one namespace would show Sam's name to Ria). And the thread id is `customer id`, a slash and the conversation's name, built by `thread_id_for`: if the thread id were only the name that the caller chose, two customers who both chose `chat` would share one conversation, and one would read the other's messages. Both ids must be 1 to 64 letters, digits, hyphens or underscores. A full stop is refused because a store refuses one in a namespace label, and a slash because it joins the two parts.
+**A thread id is a name, not a password.** Anyone who can connect to the service and knows or guesses a thread id gets that conversation: the bot reads the history saved under that id and answers with it in mind (checked: a question on a thread called `alice` was answered with alice's earlier messages). On localhost the only ones who can connect are programs on your computer, which is acceptable for a lesson. A service that other people use needs **sign-in**: it works out who is asking, and lets each person use only their own threads. This lesson does not build one.
 
-`InMemorySaver` and `InMemoryStore` lose everything when the program ends (lesson 9). The graph, the config and the functions are the same with a database behind them.
+**Graceful errors.** A client should learn what it did wrong, and nothing about how your program is built. Every endpoint is wrapped by `guarded`. An `ApiError` becomes a JSON body, `{"error": {"code": ..., "message": ...}}`, with its status. Any other exception becomes `500` with a generic message and an **error id**, a random label that is also written to the log with the redacted traceback, so that the customer can quote the id and you can find the line. What does not happen: no traceback, no file path and no exception text reaches the client. Three things were seen when running it:
 
-### Part 4: the refund, and the person who approves it (lesson 10)
+- Starlette in **debug mode** (`Starlette(debug=True)`) sends the traceback of an unhandled error to the client, with the file paths and the text of the error. `create_app` sets `debug=False`, and a test fails if that changes.
+- An error that escapes the app is logged by uvicorn with its full text. With a route that raised `RuntimeError("db password=hunter2 failed")`, the server log held `RuntimeError: db password=hunter2 failed`. `guarded` catches the error first, so uvicorn never sees it, and the log line is the one that `log_unexpected` wrote, with the secret redacted.
+- uvicorn's **access log** (one line that the server writes for every request that it receives) writes the whole address of each request, **query string** included (the query string is the part of an address after the `?`, such as `?api_key=abc123`). A request to `/ok?api_key=abc123` appeared in the log as `GET /ok?api_key=abc123`. `server_config` turns the access log off, and the first rule stands: never put a secret in a URL.
 
-The model asks for a refund with the tool `issue_refund`, which has two arguments, `order_id` and `amount_pence`. **Pence** (100 pence make one pound) are whole numbers, so money has no rounding error. The tool the model sees is only a schema. Its function refuses to run, and the graph's router sends any message that holds an `issue_refund` call to the `refund` node instead of the tools node. Everything that matters happens in that one node, in this order:
+**Streaming with server-sent events.** [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) are text. Each event is a line `event: <name>`, a line `data: <one line of JSON>` and a blank line. The response has the content type `text/event-stream`. `sse_event` writes one, and Starlette's `StreamingResponse` sends a generator's output as it is produced. `stream_events` asks the graph for `stream_mode="messages"`, which yields each piece of the model's reply as it is written (`AIMessageChunk`), and sends the pieces that have text as `token` events, then a `done` event with the trace id. (The package `sse-starlette` is installed, as a dependency of `mcp`; this lesson does not use it, because the format is small enough to write out.)
 
-1. **The arguments are checked** with `RefundArgs`, whose `amount_pence` is **strict**: a real whole number above 0. `True`, `"4500"` and `4500.0` are refused and not converted, and so is a missing amount or an extra field. The reply names the field at fault and never repeats the value, which may be a secret. A number above `MAX_WHOLE_NUMBER` (`2**63 - 1`, the largest whole number that the checkpointer saves as a number) is refused as well: the checkpointer saves the model's reply before any tool reads it, so `saveable_reply` turns such a number into text first, and the strict check then refuses it with a message instead of the save failing with a `TypeError` in the middle of the question.
-2. **The order must be this customer's, must exist, must be inside the return window, and the amount must not be more than what was paid**. The window is checked by `return_refusal`, the same function that `return_check` uses (delivered, and not more than `RETURN_WINDOW_DAYS`, 30 days, ago), so it is a rule of the graph and not only advice in the prompt: a refund for `ord-1002` (on its way) or `ord-1003` (delivered 45 days ago) is refused with the sentence that `return_check` gives, whatever the model asks for and however small the amount (for `ord-1003`: `Order ord-1003 (lamp) cannot be returned: it was delivered 45 days ago.`). An amount above what was paid is refused too (for `ord-1004`: `The refund cannot be more than the order total of £75.00.`). An order that is already in the ledger is refused (`Order ord-1001 has already been refunded.`), so a model that asks twice does not pay twice. The **ledger** (lesson 10) is a list that stands for the shop's payment system.
-3. **A small refund is paid at once; a large one waits.** `AUTO_REFUND_LIMIT_PENCE` is 5000 (£50). An amount of exactly 5000 is paid at once and 5001 waits (a test pins the edge). A large one calls `interrupt(request, response_schema=ReviewDecision)`. The graph stops, the checkpointer saves it, and `ask` returns a `SupportResult` whose status is `waiting` and whose `questions` hold what to show the person. The refund has not been paid and the model has not been asked again.
-4. **A person decides** with `decide`: `approve` pays the amount that was asked, `edit` pays the person's amount instead (never more than the order total: a larger one is asked again with a `problem`), and `reject` pays nothing and tells the model, with the reason if there is one. A decision in the wrong shape (an unknown action, an `edit` with no amount, `4500.0`, `True`) raises a `ValidationError` (the error of pydantic, the library that checks the shape of data) and the run stays paused, so the person can answer again.
-5. **The payment is the last line.** When a paused graph resumes, LangGraph runs the node that paused again **from its first line**: the checks above run twice, which is harmless, and a payment before the `interrupt` would run twice, which is not. Checked by running it: after `decide`, the ledger holds one entry and the model has been called exactly once more.
+Once the first byte of a streamed response is sent, the status is sent too, and an error can no longer change it. So a bad request is checked **before** the stream starts and gets an ordinary `400` or `413` JSON error, and an error during the stream becomes an `error` event, after which the stream ends with no `done`. The event holds a code and a message that are safe, never the exception.
 
-The refund node answers **every** tool call of the message, because a conversation in which a tool call has no answer is not complete. If one message holds an `order_status` call and two `issue_refund` calls, one refund is handled and the others get `Not run: ask for one refund on its own.`, so two refunds cannot be paid by one message.
+**Testing it with no server and no socket.** `Starlette` apps are plain ASGI functions, so a test can call them directly. `TestClient` (from `starlette.testclient`, which uses `httpx`) sends requests to the app in memory, and `httpx.AsyncClient(transport=httpx.ASGITransport(app=app))` does the same from async code. Neither opens a port. The tests go further: an automatic fixture makes `socket.bind` and `socket.connect` fail, so a test that tried to use the network would fail, and another fixture switches LangSmith tracing off (lesson 14). Each test has a time limit of 20 seconds. On Linux and macOS an alarm interrupts a test that hangs, where it hangs, and fails it with a message. Windows has no such alarm, so there a test is failed only after it returns, and for a test that never returns (or hangs where an alarm cannot reach) a separate timer ends the whole run, with a traceback of every thread, after 60 seconds. `uvicorn` itself is never started by a test; `server_config` is checked as data. Start it yourself in the hands-on part.
 
-**Strict money.** `parse_answer`, which reads what a person types at the terminal, turns pounds into pence with `Decimal` (Python's exact decimal number, which has no rounding error) and a strict pattern (whole pounds, or pounds and one or two digits of pence, and only the digits 0 to 9). A float would give `19.99` as 1998 pence and `0.29` as 28 (seen: `int(float("19.99") * 100)` is 1998). `edit 1.005`, `edit inf`, `edit 1e5` and `edit ٤٥` (digits of another script) raise `ValueError` and are not rounded or converted.
+**Not sending traces anywhere.** Nothing in this lesson sends data to another computer: the trace is a file in the lesson's folder, and the service listens on localhost. As in lesson 14, `main()` refuses to start when an environment variable switches LangSmith tracing on, because LangChain would then send every conversation to that service without your redaction.
 
-### Part 5: the stop rule and the recursion limit (lessons 5 and 11)
-
-A model can ask for a tool, read the result, and ask again for ever. Two limits end that, and they are different fences.
-
-- **The stop rule** is `MAX_STEPS` (6): the most times the model may be called for one question. The longest normal question here (check the order, check that it can be returned, ask for the refund, say what happened) takes four calls, and six leaves room for a retry. The `agent` node checks the count **before** it calls the model, so a looping bot makes six calls and not seven, then goes to the `escalate` node: the customer is told that a person in the support team will reply, and the hand-over is the last message of the conversation. A reply with no tool call and no text (a small model sometimes sends one) goes to `escalate` as well, because there is nothing to tell the customer.
-- **The recursion limit** is LangGraph's own cap on steps per run (lesson 5), `RECURSION_LIMIT` (25). A run that keeps asking for tools takes 15 steps before the stop rule ends it (checked by counting: `remember`, seven visits to `agent`, six rounds of `tools` and `escalate`), so the stop rule always comes first. The limit is the second fence, for a graph that is wired wrongly. A test switches the stop rule off and shows that the limit still ends the run with `GraphRecursionError`.
-
-`steps` is part of the state and starts at 0 for each question, so one hand-over does not make the next question start tired.
-
-### Part 6: evaluation (lesson 13)
-
-`GOLDEN_CASES` is the **golden set**: six questions, each with the phrases that a good answer holds and the **trajectory** it must take, the tools that the bot calls, in order. A case whose list is empty fails a run that calls any tool, so "Hello!" must not trigger a search. `score_run` gives four checks, `answered` (the run ended with an answer and did not escalate or wait), `contains` (every phrase is in the answer, in any case), `trajectory` (strict unless the case allows extra calls) and `tool_results` (the tools whose answer was an error, a `ToolMessage` with the status `error`, are exactly those that the case expects: none, except `order_status` for the order that does not exist). A run passes only when all four do, `evaluate` asks each case `RUNS_PER_CASE` (3) times, because a real model can word an answer differently each time, and `check_threshold` fails the run when the share that passed is below `MIN_PASS_RATE` (0.8, four runs in five, a made-up bar to replace with one you measured).
-
-The last check and a floor for each case close two gaps. Without `tool_results`, the refund case passes on a refund that was refused: a bot that calls `return_check`, then `issue_refund` with the amount as the text `"1999"` (refused by the strict check, so nothing is paid), and answers "Sorry, I cannot refund £19.99." holds the phrase "£19.99" and the right tools in the right order. A test scripts that bot and the check fails it. And the bar alone lets one whole case fail: 18 runs need 15 passes, so a bot that fails every run of one case scores 83.3% and clears 80%. `check_each_case` fails the evaluation when any case passes in less than `MIN_CASE_PASS_RATE` (0.5, at least half, so two runs of three; also made up) of its own runs, and `python main.py eval` runs both. Each run of `eval` gets a new graph with an empty ledger, so the second run of the refund case is not refused because the first one paid. The checks still read only what the run returns, not the ledger: a refund that the model reports wrongly after it was paid is caught only by the phrase check.
-
-The trajectory is worth its check. A test scripts two faults: a bot that answers "Where is order ord-1002?" with the right words and never calls `order_status`, and a bot that searches the policies when it is only greeted. The phrase check passes for both, the trajectory check fails for both, and the pass rate falls to 4 in 6. A bot that guesses is wrong even when its guess is right.
-
-The tests use the scripted fake model, so they check the **wiring** of the evaluation, not the quality of a model. `python main.py eval` runs the golden set against a real model. The lesson leaves out lesson 13's rubric scorer, which needs a second model as a judge.
-
-A paused refund is not in the golden set, because it needs a person. It is covered by the tests of Part 4, which play the person.
-
-### Part 7: the redacted trace (lesson 14)
-
-`ask` and `decide` take an optional `TraceWriter`. With one, `make_config` adds a `TraceRecorder`, a callback handler that writes one JSON line for every step of the run (the graph, each node, each model call, each tool call). Every record goes through `redact_value` inside `TraceWriter.write`, the one door: emails, long numbers, keys, tokens and passwords become labels, and a value under a secret key such as `api_key` is replaced without being read. The net is smaller than lesson 14's (it leaves out `Authorization: Basic` and web tokens), and it has the same holes and the same false positives, which lesson 14 lists. Redaction comes first and the cut to 300 characters after, so a key that straddles the cut is not left as half a key. The file is created private, with mode `0600` (the owner may read and write it and nobody else may, as in lesson 14). A record keeps at most 300 characters of any text, as in lesson 14, so that a trace stays small.
-
-**Run ids and trace ids are kept whole.** The reply carries a `trace_id` so that the file can be searched for it, and it is the run id of the outermost step. A run id is a **UUID**, a long label made of the digits 0 to 9 and the letters a to f in groups, and about 1 in 85 start with two groups made only of digits (`94857231-9126-4bc7-...`), which the pattern for long numbers would cut up, so the id in the reply would not be in the file. `redact_value` therefore keeps a value under `run_id`, `parent_run_id` or `trace_id` when it is exactly a UUID. A UUID holds only the digits 0 to 9 and the letters a to f, so it cannot hold a secret. Any other value under those keys is redacted like all text.
-
-**An approval pause is not a failure.** Checked by running it: when a node calls `interrupt`, LangChain reports it to the callbacks as an error of the type `GraphInterrupt`, whose text holds the whole question for the person (the order, the amount, the customer). A recorder that treats every error alike would write that as a failed step. `on_chain_error` ends such a span with the status `paused` and writes nothing of the error. The run that resumes has its own trace id.
+**What to expect from a small local model.** `python main.py` serves the bot with `llama3.2` through Ollama, which is free and runs on your computer. A small model may skip a tool or answer in different words, and the trace shows what it did. A paid provider charges for every model call and for the tokens that a trace tells you about; a trace is how you would notice a loop of calls that costs money. The tests use only the scripted fake model.
 
 ## Check questions
 
 ```question
-id: pay-last
-prompt: Why does the refund node pay after the interrupt and not before, and what does the person's edit change?
-answer: When a paused graph resumes, the node runs again from its first line, so anything before the interrupt runs twice. The checks are harmless to repeat and a payment is not. An edit changes the amount that is paid, which must not be more than the order total.
+id: localhost
+prompt: Why does the service listen on 127.0.0.1 and not 0.0.0.0, and what other limits does a service on your laptop still need?
+answer: 127.0.0.1 is your own computer, so only programs on it can connect, while 0.0.0.0 accepts connections from every network that reaches the computer and this service has no login. It still needs a check that refuses a web page from another site (JSON only, and an Origin that is this computer), a limit on the body size, a time limit for each question, one lock per thread, errors that show no traceback, and redaction of secrets in traces and logs.
 explanation: >-
-  The checkpointer saves the paused run and the resume loads it, but the node itself starts over. A payment placed before the
-  interrupt would be made when the question is first asked and again on the resume, and it would be made before the person
-  had decided anything. The test counts the ledger and the model calls after a resume: one payment, one more model call.
+  Binding to localhost is the cheapest protection, and it protects nothing against a program on the same computer (a web page in
+  your browser is one) or a mistaken request, so the other limits stay. uvicorn has no setting for body size, so the app counts the bytes itself.
 ```
 
 ```question
-id: whose-order
-prompt: A model that is shown the order tools writes another customer's id in the arguments. Why does the tool still answer as the right customer, and what does a customer learn by asking for someone else's order?
-answer: The customer id is an injected argument that LangGraph fills from the state of the graph and leaves out of the model's schema, so the model's value is ignored. An order of someone else gives the same answer as an order that does not exist, so the customer learns nothing about which ids exist.
+id: browser-request
+prompt: The service listens on 127.0.0.1. Why can a web page from another site still reach it, and which two checks stop that?
+answer: The browser runs on your computer, so a page from any site can make it send a request to 127.0.0.1. The service answers 415 to a body that is not declared as application/json, which a page can send only after a preflight that the service never allows, and 403 to an Origin header that is not this computer.
 explanation: >-
-  Anything that the model writes can be wrong or can be steered by a customer's text, so the identity of the customer comes from
-  the program. This lesson trusts the id that the caller passes in; a real service finds it out with a sign-in, which this lesson does not build.
+  The page cannot read the answer, but the request still arrives and the model still runs. A plain-text or form body needs no permission
+  from the server, so refusing everything that is not JSON, and every foreign Origin, closes the gap. Neither check is a login.
 ```
 
 ```question
-id: stop-and-limit
-prompt: What is the difference between the stop rule and the recursion limit, and why does the stop rule check the count before the model call?
-answer: The stop rule is the bot's own count of model calls for one question (6), and it hands the customer to a person. The recursion limit is LangGraph's cap on steps for a run (25), a second fence that raises an error if the graph is wired wrongly. Checking before the call means that a looping bot makes six calls and not seven, and the last call is not paid for in vain.
+id: shared-saver-and-lock
+prompt: Why does the service make one checkpointer and one graph when the app starts, and why does it need a lock for each thread id?
+answer: A checkpointer made for each request would be empty, so the bot would forget the conversation after one question. Two simultaneous questions on one thread would both load the same history and the second save would overwrite the first, so a lock for each thread id makes them take turns.
 explanation: >-
-  A looping run takes 15 steps before the stop rule ends it, so the limit never fires for a correct graph. With the stop rule
-  switched off, the limit does end the run with GraphRecursionError, which is why it stays.
+  The saver keeps conversations under thread ids, so it has to outlive a request. Without the lock, two simultaneous questions
+  left a history with a message or an answer missing (human, human, ai or human, ai) and not human, ai, human, ai. The lock is only for one process.
 ```
 
 ```question
-id: trajectory-check
-prompt: A bot gives the right words for "Where is order ord-1002?" but never calls order_status. Which checks pass, and why does the golden set include the trajectory?
-answer: The answered, contains and tool_results checks pass, and the trajectory check fails. A bot that does not look the order up has guessed, and a guess that happens to be right is still a fault that will show up on the next order.
+id: stream-errors
+prompt: Why does POST /chat/stream check the request before the stream starts, and what happens to an error that comes after the first event?
+answer: Once the first byte of a streamed response is sent, the status code is sent too and cannot change. So a bad request is checked first and gets an ordinary JSON error such as 400 or 413. An error during the stream becomes an error event with a safe code and message, and the stream ends with no done event.
 explanation: >-
-  The phrase check reads only the answer. The trajectory reads what the bot did to get it, and a case with an empty list of tools
-  also fails a bot that calls a tool when it should not.
-```
-
-```question
-id: strict-pence
-prompt: Why is amount_pence a strict whole number, and what goes wrong with a float?
-answer: A strict whole number refuses True, "4500" and 4500.0 instead of converting them, so the amount that is paid is exactly the amount that was checked. A float gives 1998 pence for £19.99 and 28 for £0.29, because most decimal fractions cannot be stored exactly as a float.
-explanation: >-
-  Money is counted in pence as whole numbers, and typed pounds are turned into pence with Decimal. A conversion that guesses,
-  or that rounds down by a penny, pays the wrong amount and nobody is told.
+  An HTTP status is the first thing in a response. A client that reads 200 and then a broken stream needs another signal, and the
+  error event is that signal. The event never carries the exception's text, which can hold a secret.
 ```
 
 ## Hands-on
 
-Open **Your code**. This lesson has one more file in the folder, `pytest.ini`, which makes pytest print each failure in a short form, leave out the list of failures at the end and leave out the captured output, so that the output of the unfinished starter stays short. Leave it as it is. In `main.py`, the settings, the data (`DOCUMENTS`, `ORDERS`), the tools, `RefundArgs`, `ReviewDecision`, `parse_answer`, `escalate_node`, `decide`, `to_result`, `return_refusal`, `saveable_reply`, the evaluation's `score_run`, `evaluate`, `pass_rate` and `check_each_case`, the redaction patterns, `redact_text`, `is_secret_key`, the whole `TraceRecorder` and `read_trace` are written for you. Write seventeen functions. The tests are the specification, so read `test_main.py` first, and read the comment above each function.
+Open **Your code**. This lesson has one more file in the folder, `pytest.ini`, which makes pytest print each failure in a short form, leave out the list of failures at the end and leave out the captured output, so that the output of the unfinished starter stays short. Leave it as it is. In `main.py`, all of lesson 14's code (parts 1 to 3: redaction, the recorder and reading a trace back), the settings (`HOST`, `PORT`, `TRACE_PATH`, `MAX_BODY_BYTES`, `MAX_MESSAGE_CHARS`, `THREAD_ID_PATTERN`, `REQUEST_TIMEOUT_SECONDS`, `RECURSION_LIMIT`, `MAX_CONNECTIONS`, `KEEP_ALIVE_SECONDS`, `SHUTDOWN_SECONDS` and the trace settings), `make_model`, the shop (`ORDERS`, `order_status`, `return_check`, `make_tools`, `make_bot`), the classes (`ApiError`, `ChatRequest`, `ChatReply`, `ShopService`, `Run`, `ThreadLocks` apart from `hold`), `check_browser_request`, `read_chat_request`, `prepare_run`, `sse_event`, `error_response`, `log_unexpected`, the three endpoints, `http_error_handler`, `external_tracing_enabled` and `main` are written for you. Write eight functions, all in part 4. The tests are the specification, so read `test_main.py` first, and read the comment above each function.
 
-Retrieval and memory:
+- `parse_chat_request(data)` checks a request, and `read_body(request, limit)` reads a body without trusting its declared size.
+- `ThreadLocks.hold(thread_id)` takes one thread's turn.
+- `answer_chat(service, chat)` and `stream_events(service, chat)` run the graph for a question, answering and streaming, with the lock and the time limit.
+- `guarded(endpoint)` turns every error into a safe JSON response.
+- `create_app(model, trace_path)` builds the app, and `server_config(app, host, port)` makes the server settings and refuses a host that is not on this computer.
 
-- `retrieve(store, question)` finds the passages that match well enough.
-- `facts_namespace(customer_id)`, `remember_node(state, store=...)` and `system_prompt_for(facts)` keep one customer's facts apart and put them in the prompt.
+The tests use the scripted fake model, a folder of the test's own for traces and Starlette's in-memory test client, so they need no Ollama and no network, and none opens a port. They take a few seconds.
 
-The graph:
+When you first run the tests on the starter, 7 of the 48 pass and 41 fail. That is expected, and nothing is broken. The 7 that pass check code that is written for you (the settings, `make_model`, `sse_event`, the LangSmith check and the shop's tools), the fixture that keeps the tests off the network, and what happens when a checkpointer is made for each request, which uses a small graph of its own, so they need none of your functions. The 41 that fail are the ones that your eight functions make pass.
 
-- `route_after_agent(reply)` says where a model reply goes next, and `make_agent_node(model, tools)` makes the node that asks the model, with the stop rule.
-- `check_decision(decision, total)` and `make_refund_node(ledger)` check a refund, ask a person when it is large and pay once.
-- `build_support_graph(...)` wires the nodes and compiles the graph with the checkpointer and the store.
-
-Asking:
-
-- `thread_id_for(customer_id, conversation)` joins the customer and the conversation.
-- `make_config(customer_id, conversation, writer)` makes the config and the trace id of one run.
-- `ask(graph, customer_id, conversation, question, writer)` runs one question.
-
-Scoring and tracing:
-
-- `trajectory_match(used, expected, strict=...)`, `contains(answer, phrases)` and `check_threshold(rate, minimum)` are the scorers and the bar.
-- `redact_value(value)` makes any value safe and small, and `TraceWriter.write(record)` is the only way into the file.
-
-The tests use the scripted fake model, fake word-counting embeddings and a folder of the test's own for traces, so they need no Ollama and no network, and none starts a server. A fixture makes opening a socket or starting a program fail a test, and another fails a test that leaves a thread running. Every test has a time limit of 20 seconds (far more than any of them needs, and short enough to notice a hang), and on Linux and macOS an alarm interrupts a test that hangs. They take a few seconds.
-
-When you first run the tests on the starter, 20 of the 85 pass and 65 fail. That is expected, and nothing is broken: the tests that pass check the code that is written for you (such as the tools, `parse_answer` and `redact_text`), so they need none of your functions. The 65 that fail are the ones that your seventeen functions make pass.
-
-Then run it for real. Make sure Ollama is running and that `ollama pull llama3.2` and `ollama pull nomic-embed-text` have finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/15/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
+Then run it for real. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/15/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and start the service:
 
 ```sh
-python main.py "What is your returns policy?"
-python main.py "Where is order ord-1002?"
-python main.py "Please refund order ord-1004 in full."
-python main.py eval
+python main.py
 ```
 
-`main.py` asks as the customer `cust-1001`, who owns the orders `ord-1001` to `ord-1004`. The third question is for £75.00, so the bot pauses and asks you, the person, to type `approve`, `edit 45.50` or `reject Item was used`. The line at the end names the tools that were used, the trace id and the payments. Each run starts with a new memory, because `InMemoryStore` ends with the program. A small model may skip a tool or word an answer differently; the trace shows what it did, and `eval` shows how often it passes. Then try these:
+It prints `Serving on http://127.0.0.1:8000` and waits; press Ctrl+C to stop it. In a second terminal, ask it questions with `curl` (a command-line program that sends web requests; on Windows, use `curl.exe`):
 
-- In `make_refund_node`, move the payment above the `interrupt` and run the tests. Read which fail and why. Then take the `interrupt` out and see which fail.
-- In the refund step, leave out the check of `return_refusal` and run the tests. Then ask for a refund of `ord-1003`.
-- Change `AUTO_REFUND_LIMIT_PENCE` to 10000 and see which tests notice. Then ask for the £75.00 refund again.
-- In `thread_id_for`, return only the conversation's name and see which tests fail. In `facts_namespace`, file every customer under one label.
-- In `order_status`, remove the owner check and run the tests.
-- Set `MAX_STEPS` to 1000 and `RECURSION_LIMIT` to 9 and watch the limit end a looping model.
-- Ask with a made-up key and email address in the question, then open `traces.jsonl` and look for them. In `TraceWriter.write`, write `record` in place of `redact_value(record)` and look again.
-- Ask a question and search `traces.jsonl` for the trace id that `main.py` printed.
-- In `contains`, use `any` in place of `all`, in `trajectory_match` ignore the order, and in `check_threshold` use `<=`. Count the failures each causes.
+```sh
+curl http://127.0.0.1:8000/health
+curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" -d '{"thread_id": "sam-1", "message": "Where is order ord-1002?"}'
+curl -N -X POST http://127.0.0.1:8000/chat/stream -H "Content-Type: application/json" -d '{"thread_id": "sam-1", "message": "And can I return it?"}'
+python main.py show
+```
+
+The last command prints the trace tree of every question in `traces.jsonl`.
+
+On Windows, the `-d '...'` bodies above do not work as written. The Command Prompt (`cmd`) does not treat single quotes as quotes at all, and Windows PowerShell (the version that comes with Windows) removes the double quotes inside the JSON when it passes it to `curl.exe`, so the service receives broken JSON and answers `400`. The commands below work in Windows PowerShell and in PowerShell 7. Use `Invoke-RestMethod`, PowerShell's own command for web requests, for the first two requests. It sends the body exactly as written and prints the JSON answer as a small table:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/chat -ContentType "application/json" -Body '{"thread_id": "sam-1", "message": "Where is order ord-1002?"}'
+```
+
+`Invoke-RestMethod` waits for the whole answer, so it cannot show a stream arriving. For the stream, save the body in a file and let `curl.exe` read it (the `@` in `"@ask.json"` means "read the body from this file"):
+
+```powershell
+Set-Content ask.json '{"thread_id": "sam-1", "message": "And can I return it?"}'
+curl.exe -N -X POST http://127.0.0.1:8000/chat/stream -H "Content-Type: application/json" --data-binary "@ask.json"
+```
+
+The `curl` commands in the list below work the same way in PowerShell: put the JSON in a file with `Set-Content`, and write `--data-binary "@ask.json"` in place of `-d '...'`. In the Command Prompt, make the file in a text editor and use the same `--data-binary "@ask.json"`.
+
+Try these:
+
+- Ask the same thread two questions and watch the second use the first (`"What did I just ask?"`). Then use a new thread id and see that it does not.
+- Ask with a made-up key and email address in the message. Open `traces.jsonl` in an editor and look for them: lesson 14's redaction has replaced them.
+- Send a bad request: `curl -i -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" -d '{"thread_id": "a b", "message": "x"}'`, and a body over 4,096 bytes. Read the status lines and the JSON.
+- Send what a web page could send. Without the header `Content-Type: application/json` (`curl -i -X POST http://127.0.0.1:8000/chat -H "Content-Type: text/plain" -d '{"thread_id": "a", "message": "x"}'`) the answer is `415`. With an `Origin` header (`-H "Origin: https://evil.example"`) it is `403`. Without one, as in the first curl commands, it works.
+- In `create_app`, change `debug=False` to `debug=True` and ask for a path that raises: the guard still catches the errors of endpoints, so make a route that does not use it (copy the debug test) to see the traceback arrive.
+- Set `REQUEST_TIMEOUT_SECONDS` to `1` and ask something that takes a small model longer. Look for the 504, and then for `CancelledError` in the tree.
+- In `server_config`, call it with `"0.0.0.0"` in a Python prompt and read the error. (Do not start a server there.)
 
 ## Recap and next
 
-You built one support agent that combines everything in the course. A graph with five nodes: `remember` saves a customer's facts in a store, `agent` calls the model with four tools and the facts in its system prompt, `tools` runs the lookups and the policy search, `refund` checks a refund, pauses for a person when it is over £50 and pays last, and `escalate` hands a looping or empty-handed run to a person. Policy answers come from retrieval over the shop's documents and refuse when nothing matches. The customer's id comes from the program and not from the model, an order of someone else looks like no order, and a customer's conversation and memory are filed under the customer's id. Money is whole pence, strict from the model's arguments to the person's typed pounds. A stop rule counts model calls before each call, and a recursion limit stands behind it. A golden set scores the bot with a phrase check, a trajectory check and a check of the tools' results, with a floor for each case as well as a bar for the whole set, and a trace of every run is written through one redaction door that keeps run ids whole.
-
-### What to do next
-
-This lesson ends where a production service begins. None of the following is in this course or in `requirements.lock`, so each is a new dependency or a new service to add in its own change, with its version pinned and its documentation read for what it sends and where.
-
-- **A database for the memories.** `InMemorySaver` and `InMemoryStore` forget everything when the program ends. Lesson 9 names Postgres, a database, and the `langgraph-checkpoint-postgres` package, which has a saver and a store. It is **not installed** here. You would also need a running database, and a paused refund would then survive a restart, which matters when a person takes hours to decide.
-- **Sign-in.** A conversation name is not a password. A service for customers has to find out who is asking (a login, through an identity provider that you choose: a service whose job is to sign people in) and pass that customer id to `ask`, so that nobody can open another customer's conversation by guessing a name. Nothing for this is installed.
-- **Payments that cannot repeat.** The ledger here is a list. A real payment system needs a key that makes a repeated request do nothing, so that a crash between paying and saving the state cannot pay twice.
-- **Hosted tracing.** The trace in this lesson is a file. Lesson 14 names LangSmith (its Python client, `langsmith`, is installed as a dependency of `langchain-core`, and the course does not use it), OpenTelemetry and Langfuse (neither is installed). Whatever receives your traces receives what your redaction leaves in them, so try it with made-up conversations first.
-- **A real model.** Run `python main.py eval` with `llama3.2`, read which cases fail, and change the prompt or the tool descriptions until the pass rate is steady. A paid provider is a new package, a key kept in an environment variable and a spending limit set before the first call, and it is never needed to finish this course.
-- **Serving it.** Lesson 14 runs a graph as a service on your own computer with limits, a lock for each thread and errors that show no traceback. `ask` and `decide` are the two functions such a service would call.
-
-You have now built a first model call, structured output, tools, an agent, middleware, retrieval, a graph, memory, human approval, a multi-agent graph, MCP tools, tests and evaluations, tracing and a service, and put them in one agent. Take the pattern (a graph where each risky step has its own node, its own checks and its own test) to a problem of your own.
+You ran an agent as a service on your computer. The service answers `POST /chat`, streams `POST /chat/stream` as server-sent events and says `GET /health`; it listens on localhost only, refuses a request from a web page on another site (JSON only, and an `Origin` that is this computer), limits the size of a body (including a chunked one), limits the time of a question, shares one checkpointer, gives each thread one lock, hides tracebacks and exception text from clients, and keeps secrets out of its logs. A thread id is a name and not a password, so a real service needs sign-in. Every question leaves a redacted trace through lesson 14's recorder, with a trace id that the client gets back and that the trace file can be searched for. **Next:** lesson 16 is the capstone: a support agent that combines retrieval, tools, memory and human approval.

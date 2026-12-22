@@ -1,168 +1,231 @@
-# Recap: what we learned
+# Capstone
 
-Module 1 goes from a first model call to one support agent that answers from documents, looks up orders, remembers customers, waits for a person before a large refund, stops itself when it loops, is scored against a golden set and writes a redacted trace. This recap goes back over the 15 steps: for each one, the problem it solved, the approach the lesson took, and what changes when the same idea runs in production (a service that real customers use).
+## Concept
 
-There is no hands-on in this step. `notes.md` is yours to fill in.
+You have built the parts of a support bot one at a time. This lesson, the **capstone** (the last piece of a course, which puts the earlier pieces together in one finished thing), builds the whole bot for the shop: **one graph** that answers questions about the shop's policies from its documents, looks up orders with tools, remembers customers between conversations, pauses for a person before it pays a large refund, stops itself when it goes round in circles, is scored against a small list of questions, and writes a trace that holds no secrets.
 
-## What each step solved
+Nothing here is new in kind, apart from two small LangGraph helpers that Part 2 explains, `ToolNode` and `InjectedState`. Each skill comes from an earlier lesson, copied into this lesson's `main.py` in a simpler form, because a lesson never imports another lesson. What is new is how the parts fit, and the **seams**: the places where one part hands work to another, where most real faults hide. A refund tool that is safe on its own is not safe if the graph can reach it without the approval step. A memory that is correct for one customer is not correct if two customers can share a conversation by choosing the same name. So most of the lesson is about those joins, and every one of them has a test.
 
-### 1.1 · Set-up and the first model call
+| Skill | Lesson | Where it is in this one |
+|---|---|---|
+| Answer from documents (RAG, retrieval-augmented generation: look up the passages that match, then answer from them) | 7 | the `search_policy` tool, `retrieve` |
+| Tools the model can call | 4 and 5 | `order_status`, `return_check` and `issue_refund` |
+| A graph with state, nodes and edges | 8 | `build_support_graph` |
+| Memory across conversations (a store) and inside one (a checkpointer) | 9 | `remember_node`, the facts in the system prompt |
+| A person approves before a risky step (`interrupt`) | 10 | the `refund` node |
+| A hop limit that ends a loop, and a recursion limit | 11 | `MAX_STEPS`, `RECURSION_LIMIT` |
+| Scoring against a golden set, with a trajectory check | 13 | `GOLDEN_CASES`, `evaluate` |
+| A redacted trace | 14 | `TraceRecorder`, `TraceWriter` |
 
-- **The problem.** A program has to talk to a large language model (LLM), a program trained on a lot of text that writes text back, without being tied to one company's interface or paying for every try.
-- **Our approach.** LangChain's `init_chat_model` gives every model the same interface, and Ollama runs a free model (`llama3.2`) on your own computer. A test swaps the model for a scripted fake model, so it needs no server.
-- **In production?** The interface stays the same and the model changes. Teams choose a model by measuring it on their own questions (step 1.13), keep keys in environment variables or a secret store, and set a spending limit before the first paid call.
+```text
+ONE QUESTION THROUGH THE SUPPORT GRAPH
 
-### 1.2 · Messages, prompts and streaming
+ ask(customer, conversation, question)
+   thread = "customer/conversation"      the run id is also the trace id      recursion limit 25
+        │
+        ▼
+    remember ──────► agent ◄───────────────────────────────────────────┐
+    (saves the        the model, with four tools; the system           │
+     customer's       prompt holds what the shop knows                 │
+     facts)           about this customer                              │
+                        │                                              │
+                        ├─ a plain answer ──────────────────────────► END
+                        ├─ search_policy, order_status, return_check ─► tools ────────┤
+                        ├─ issue_refund ─► refund ─┬─ £50 or less ─► pay ─────────────┤
+                        │                          └─ over £50 ─► PAUSE for a person ─┘
+                        │                                          approve, edit or reject
+                        └─ 6 model calls used, or an empty reply ──► escalate ──────► END
+```
 
-- **The problem.** A conversation is more than one string: the model needs to know which text is an instruction and which is the customer's, and a long answer should appear as it is written.
-- **Our approach.** System and human messages, a `ChatPromptTemplate` filled with values, and `.stream()` to show the answer chunk by chunk.
-- **In production?** Prompts are kept in version control and tested like code, a customer's text is never pasted into the system message, and a streamed answer is sent to a browser with server-sent events, a way for a server to keep sending text to a browser over one open connection (step 1.14).
+The `agent` node has no edges out. It returns a `Command` (lesson 11), which names the node that runs next and says what to add to the state, and `route_after_agent` picks that node from the model's reply. Every other node goes back to `agent` by a plain edge, except `escalate`, which ends the run.
 
-### 1.3 · Structured output
+## Theory
 
-- **The problem.** Free text is hard for a program to use. Code needs fields it can trust, such as a ticket's category and priority.
-- **Our approach.** A Pydantic model describes the shape, `with_structured_output` asks the model for it, and the code handles an answer that fails validation instead of trusting it.
-- **In production?** The schema is the contract between the model and the code. Teams keep it small, log the answers that fail validation, and choose what happens on a failure (retry once, ask the customer, or pass to a person) on purpose.
+**What was checked.** Everything below was checked by running it against the installed packages: `langchain` 1.7.1, `langgraph` 1.3.5, `langchain-core` 1.9.6, `langchain-ollama` 1.2.0 and `pydantic` 2.14.4. Nothing was added to `requirements.lock` for this lesson. The tests run on Python 3.11 and 3.13.
 
-### 1.4 · Tools and tool calling
+### Part 1: policy questions (lesson 7)
 
-- **The problem.** A model cannot look anything up by itself. It has to ask your program to run a function and read the result.
-- **Our approach.** Functions described with `@tool` or a Pydantic schema, bound with `bind_tools`, a loop that runs each tool call and answers it with a `ToolMessage` that carries the same `tool_call_id`, a step limit, and tool errors turned into messages the model can read.
-- **In production?** Every tool is treated as a door into your systems: its arguments are checked in code, it does only what its name says, and the identity of the caller comes from the program and never from the model (step 1.15).
+`build_policy_store` turns the four policy documents into an `InMemoryVectorStore` with one `embed_documents` call. An **embedding** is a list of numbers that stands for the meaning of a text, and the store finds the documents whose numbers are closest to a question's. Lesson 7 splits long documents into chunks. These four are one short paragraph each, so each is kept whole.
 
-### 1.5 · The first agent
+`retrieve` asks the store for the `TOP_K` (2) closest documents and keeps only those whose **similarity score** (how close two embeddings are, from 0 to 1 here) is at least `MIN_SCORE` (0.15). A question that matches nothing gets an empty list, and the search tool then returns `REFUSAL` and does not guess. The tests use `BagOfWordsEmbeddings`, which counts words and does not understand meaning. With it, the question "What is your returns policy?" finds the returns document at a score of 0.20, "Do you give support by phone?" finds the contact document at 0.52, and "Can I swap it for another colour?" finds nothing at all, because it shares no word with any document. A real embedding model such as `nomic-embed-text` places that question near the returns policy, and its scores need their own `MIN_SCORE`: print them and choose it, as lesson 7 shows.
 
-- **The problem.** The loop of step 1.4 is the same in every agent, and writing it again each time is where mistakes hide.
-- **Our approach.** `create_agent` runs the loop: a model, tools and a system prompt give a LangGraph graph with a `model` node and a `tools` node, with a recursion limit (LangGraph's cap on the steps of one run) and a stream of the steps.
-- **In production?** The agent stays, and the work moves to its tools, its instructions and its limits. Teams log which tool errors the agent turns into messages and which end the run, because the second kind reaches the customer.
+Retrieved text is **untrusted**: a document may contain a sentence that looks like an instruction. The system prompt tells the model that passages and tool results are data, and the graph gives the model no tool that can do harm on the strength of a passage alone: the only tool that moves money goes through the approval step below.
 
-### 1.6 · Middleware
+### Part 2: orders, and who may see what
 
-- **The problem.** Guardrails such as masking personal data, limiting calls and asking a person before a risky tool belong around every call, not copied into every tool.
-- **Our approach.** Middleware, the hooks that run before and after each model call and around each tool call: the built-in `PIIMiddleware`, call limits, summarisation and `HumanInTheLoopMiddleware`, plus an audit log and an order cap of our own.
-- **In production?** The same hooks carry the company's rules. A masking pattern is a net with holes, so it is backed by not collecting the data in the first place, and an approval needs a saved checkpoint that survives a restart (step 1.9).
+Two tools look up orders, `order_status` and `return_check`. Each order has an **owner**, the customer who bought it. **Authorisation** is deciding what a given customer may see or do (it is a different job from **authentication**, which is finding out who the customer is; this lesson trusts the customer id that the program passes in, and a real service signs the customer in, see the end of the lesson). The tools must not show customer A's order to customer B.
 
-### 1.7 · Retrieval and RAG
+The model must not decide whose order to look up, so the customer id does not come from the model. That is the job of the first new helper. **`InjectedState`** (from `langgraph.prebuilt`) is a marker that you put on a tool argument with `Annotated`, the same way that lesson 8 puts a reducer on a state key. It means "do not ask the model for this argument: take it from the graph's state when the tool runs". `InjectedState("customer_id")` takes the one key `customer_id`; `InjectedState` with no key passes the whole state. A tool argument marked `Annotated[str, InjectedState("customer_id")]` is therefore **injected**: LangGraph fills it in from the graph's state, and it is left out of the schema that the model sees. The node that does the filling in is `ToolNode`, below. Checked by running it: the schema of `order_status` has one property, `order_id`; and when a scripted model called the tool with an extra `customer_id` of another customer, the tool still ran as the customer of the run and answered `Unknown order 'ord-2001'.` An order that belongs to someone else gives exactly the same answer as an order that does not exist, so a customer cannot find out which order ids exist by trying them.
 
-- **The problem.** A model does not know the shop's own policies, and when it does not know, it can make an answer up.
-- **Our approach.** Retrieval-augmented generation (RAG): documents split into chunks, embedded (turned into lists of numbers that stand for their meaning), searched by similarity, filtered by a minimum score, given to the model as data with their sources, and a refusal when nothing matches.
-- **In production?** The in-memory vector store becomes a database that keeps the embeddings, the documents are re-indexed when they change, the minimum score is chosen by measuring the real embedding model, and retrieved text is still treated as untrusted.
+The second new helper is **`ToolNode`** (also from `langgraph.prebuilt`), LangGraph's ready-made node that runs tool calls. You give it a list of tools and add it to a graph like any other node. When it runs, it reads the last message in the state's `messages`, runs each tool call in that message, fills in the injected arguments from the state, and returns one `ToolMessage` for each call. It is the same node that `create_agent` builds for its `tools` step in lesson 5; here it sits in a graph of your own, so that a refund can take a different path through the approval step. `ToolNode([...], handle_tool_errors=True)` turns a `ToolException` into a `ToolMessage` with the status `error`, so the model is told ("Unknown order") and the run carries on, as the `tools` node of `create_agent` does for a tool built with `handle_tool_error=True` (lessons 5 and 13).
 
-### 1.8 · LangGraph basics
+Read more: [Tools](https://docs.langchain.com/oss/python/langchain/tools) in the LangChain documentation. The full description of each helper is also in its docstring, the documentation written inside the package: in the course's virtual environment, run `python -m pydoc langgraph.prebuilt.ToolNode` or `python -m pydoc langgraph.prebuilt.InjectedState`.
 
-- **The problem.** An agent's loop is one shape among many. Some work needs fixed steps, branches and loops that you control.
-- **Our approach.** A `StateGraph` with a typed state, nodes that return partial updates, normal and conditional edges, a reducer that adds to a list, a loop with a stop condition, and `stream(..., stream_mode="updates")`.
-- **In production?** Each risky or slow step becomes its own node with its own test, and the graph is drawn and reviewed like any other design.
+### Part 3: memory (lesson 9)
 
-### 1.9 · Persistence and memory
+The graph has two memories, and they answer different questions. The **checkpointer** (`InMemorySaver`) saves each conversation under its **thread id**, so a customer's second message in the same conversation sees the first. The **store** (`InMemoryStore`) holds **facts** about a customer, filed under a **namespace** (a tuple of labels, like the folders of a path) `("customers", <customer id>)`, so a new conversation of the same customer still knows their name.
 
-- **The problem.** A graph forgets everything when a run ends, so a conversation cannot continue and a customer has to repeat themselves.
-- **Our approach.** A checkpointer (`InMemorySaver`) saves the state after every step under a thread id, and a store (`InMemoryStore`) keeps facts across conversations under a namespace for each customer.
-- **In production?** Both move to a database, for example Postgres with the `langgraph-checkpoint-postgres` package, so that conversations and pauses survive a restart. Teams decide how long to keep them, and who may read and delete them.
+The `remember` node runs first in every question. It finds the facts in the customer's message with two small patterns (a name, and a preferred delivery time) and saves them. The `agent` node reads the customer's facts and puts them at the end of the system prompt: `What you know about this customer: delivery: evening; name: Sam.` Only those two shapes are saved, so a customer cannot write a long instruction into a memory that every later question reads. They are saved before the model is called, so the model sees a fact in the same question that stated it.
 
-### 1.10 · Human in the loop
+Two things keep customers apart, and each has a test. The facts are filed under the customer's id (a store shared by all customers with one namespace would show Sam's name to Ria). And the thread id is `customer id`, a slash and the conversation's name, built by `thread_id_for`: if the thread id were only the name that the caller chose, two customers who both chose `chat` would share one conversation, and one would read the other's messages. Both ids must be 1 to 64 letters, digits, hyphens or underscores. A full stop is refused because a store refuses one in a namespace label, and a slash because it joins the two parts.
 
-- **The problem.** Some steps, such as a large refund, must not happen until a person agrees, and the person may take hours.
-- **Our approach.** `interrupt` pauses the graph and the checkpointer saves it; `Command(resume=...)` gives the person's decision, checked against a schema. The node that paused runs again from its first line, so the payment comes after the interrupt.
-- **In production?** The question goes to a review queue or a dashboard, the saved pause lives in a database, and every decision is recorded with who made it and when.
+`InMemorySaver` and `InMemoryStore` lose everything when the program ends (lesson 9). The graph, the config and the functions are the same with a database behind them.
 
-### 1.11 · Multi-agent graphs
+### Part 4: the refund, and the person who approves it (lesson 10)
 
-- **The problem.** One prompt with every tool grows hard to test and easy to confuse.
-- **Our approach.** A supervisor that routes with `Command(goto=...)`, two specialists that are subgraphs, state passed in and out, a counter that stops hand-offs, and `subgraphs=True` to stream the steps inside them.
-- **In production?** Splitting is worth it only when each part can be tested and measured alone. Every hand-off is a seam, so each one gets a test and a limit.
+The model asks for a refund with the tool `issue_refund`, which has two arguments, `order_id` and `amount_pence`. **Pence** (100 pence make one pound) are whole numbers, so money has no rounding error. The tool the model sees is only a schema. Its function refuses to run, and the graph's router sends any message that holds an `issue_refund` call to the `refund` node instead of the tools node. Everything that matters happens in that one node, in this order:
 
-### 1.12 · MCP tools in agents
+1. **The arguments are checked** with `RefundArgs`, whose `amount_pence` is **strict**: a real whole number above 0. `True`, `"4500"` and `4500.0` are refused and not converted, and so is a missing amount or an extra field. The reply names the field at fault and never repeats the value, which may be a secret. A number above `MAX_WHOLE_NUMBER` (`2**63 - 1`, the largest whole number that the checkpointer saves as a number) is refused as well: the checkpointer saves the model's reply before any tool reads it, so `saveable_reply` turns such a number into text first, and the strict check then refuses it with a message instead of the save failing with a `TypeError` in the middle of the question.
+2. **The order must be this customer's, must exist, must be inside the return window, and the amount must not be more than what was paid**. The window is checked by `return_refusal`, the same function that `return_check` uses (delivered, and not more than `RETURN_WINDOW_DAYS`, 30 days, ago), so it is a rule of the graph and not only advice in the prompt: a refund for `ord-1002` (on its way) or `ord-1003` (delivered 45 days ago) is refused with the sentence that `return_check` gives, whatever the model asks for and however small the amount (for `ord-1003`: `Order ord-1003 (lamp) cannot be returned: it was delivered 45 days ago.`). An amount above what was paid is refused too (for `ord-1004`: `The refund cannot be more than the order total of £75.00.`). An order that is already in the ledger is refused (`Order ord-1001 has already been refunded.`), so a model that asks twice does not pay twice. The **ledger** (lesson 10) is a list that stands for the shop's payment system.
+3. **A small refund is paid at once; a large one waits.** `AUTO_REFUND_LIMIT_PENCE` is 5000 (£50). An amount of exactly 5000 is paid at once and 5001 waits (a test pins the edge). A large one calls `interrupt(request, response_schema=ReviewDecision)`. The graph stops, the checkpointer saves it, and `ask` returns a `SupportResult` whose status is `waiting` and whose `questions` hold what to show the person. The refund has not been paid and the model has not been asked again.
+4. **A person decides** with `decide`: `approve` pays the amount that was asked, `edit` pays the person's amount instead (never more than the order total: a larger one is asked again with a `problem`), and `reject` pays nothing and tells the model, with the reason if there is one. A decision in the wrong shape (an unknown action, an `edit` with no amount, `4500.0`, `True`) raises a `ValidationError` (the error of pydantic, the library that checks the shape of data) and the run stays paused, so the person can answer again.
+5. **The payment is the last line.** When a paused graph resumes, LangGraph runs the node that paused again **from its first line**: the checks above run twice, which is harmless, and a payment before the `interrupt` would run twice, which is not. Checked by running it: after `decide`, the ledger holds one entry and the model has been called exactly once more.
 
-- **The problem.** Tools often live in another program, and each one has its own way of being called.
-- **Our approach.** The Model Context Protocol (MCP), a standard way to plug tools into an agent: a small server started as a child process over stdio (standard input and output), loaded with `MultiServerMCPClient`, an allow-list of tools, time limits, and async code with `ainvoke`.
-- **In production?** Servers may run remotely over HTTP, which adds sign-in and network errors. Their descriptions are outside text that the model reads, so teams pin each server's version, allow-list its tools and leave out the ones that change data unless a person approves.
+The refund node answers **every** tool call of the message, because a conversation in which a tool call has no answer is not complete. If one message holds an `order_status` call and two `issue_refund` calls, one refund is handled and the others get `Not run: ask for one refund on its own.`, so two refunds cannot be paid by one message.
 
-### 1.13 · Testing and evaluation
+**Strict money.** `parse_answer`, which reads what a person types at the terminal, turns pounds into pence with `Decimal` (Python's exact decimal number, which has no rounding error) and a strict pattern (whole pounds, or pounds and one or two digits of pence, and only the digits 0 to 9). A float would give `19.99` as 1998 pence and `0.29` as 28 (seen: `int(float("19.99") * 100)` is 1998). `edit 1.005`, `edit inf`, `edit 1e5` and `edit ٤٥` (digits of another script) raise `ValueError` and are not rounded or converted.
 
-- **The problem.** A real model can word the same answer differently each time and nothing crashes when it gets worse, so ordinary tests are not enough.
-- **Our approach.** Tests in layers with fake models, a golden set kept as data, scorers for exact match, phrases, tool-call trajectories and a judged rubric, several runs per question, and a pass rate with a bar.
-- **In production?** The golden set grows from real questions (with personal data removed), the evaluation runs before every change to a prompt, a tool or a model, and the bar is set from measured results rather than chosen by hand.
+### Part 5: the stop rule and the recursion limit (lessons 5 and 11)
 
-### 1.14 · Observability and running it
+A model can ask for a tool, read the result, and ask again for ever. Two limits end that, and they are different fences.
 
-- **The problem.** A bot that runs when nobody is watching has to leave records, and those records must not leak secrets. It also has to be served safely.
-- **Our approach.** A callback handler that writes one JSON line per step, one redaction door before the file, a reader that rebuilds the tree, and a small web service on localhost with limits on size and time, streaming, a lock for each thread and errors that show no traceback.
-- **In production?** Traces go to a hosted or self-hosted tracing service such as LangSmith, OpenTelemetry or Langfuse, which receives whatever the redaction leaves in. The service adds sign-in, runs behind a proper web server, and is watched with alerts.
+- **The stop rule** is `MAX_STEPS` (6): the most times the model may be called for one question. The longest normal question here (check the order, check that it can be returned, ask for the refund, say what happened) takes four calls, and six leaves room for a retry. The `agent` node checks the count **before** it calls the model, so a looping bot makes six calls and not seven, then goes to the `escalate` node: the customer is told that a person in the support team will reply, and the hand-over is the last message of the conversation. A reply with no tool call and no text (a small model sometimes sends one) goes to `escalate` as well, because there is nothing to tell the customer.
+- **The recursion limit** is LangGraph's own cap on steps per run (lesson 5), `RECURSION_LIMIT` (25). A run that keeps asking for tools takes 15 steps before the stop rule ends it (checked by counting: `remember`, seven visits to `agent`, six rounds of `tools` and `escalate`), so the stop rule always comes first. The limit is the second fence, for a graph that is wired wrongly. A test switches the stop rule off and shows that the limit still ends the run with `GraphRecursionError`.
 
-### 1.15 · Capstone
+`steps` is part of the state and starts at 0 for each question, so one hand-over does not make the next question start tired.
 
-- **The problem.** The parts are safe on their own, but most real faults hide in the seams where one part hands work to another.
-- **Our approach.** One graph with five nodes: memory filed under the customer's id, tools whose customer id is injected by the program, a refund node that checks the amount and the return window, pauses above £50 and pays last, a stop rule backed by a recursion limit, a golden set with four checks and a floor for each case, and a redacted trace.
-- **In production?** The memories move to a database, customers sign in, payments carry a key that makes a repeated request do nothing, traces go to a tracing service, and the bot is measured with a real model before every change. Lesson 15's "What to do next" lists each of these.
+### Part 6: evaluation (lesson 13)
+
+`GOLDEN_CASES` is the **golden set**: six questions, each with the phrases that a good answer holds and the **trajectory** it must take, the tools that the bot calls, in order. A case whose list is empty fails a run that calls any tool, so "Hello!" must not trigger a search. `score_run` gives four checks, `answered` (the run ended with an answer and did not escalate or wait), `contains` (every phrase is in the answer, in any case), `trajectory` (strict unless the case allows extra calls) and `tool_results` (the tools whose answer was an error, a `ToolMessage` with the status `error`, are exactly those that the case expects: none, except `order_status` for the order that does not exist). A run passes only when all four do, `evaluate` asks each case `RUNS_PER_CASE` (3) times, because a real model can word an answer differently each time, and `check_threshold` fails the run when the share that passed is below `MIN_PASS_RATE` (0.8, four runs in five, a made-up bar to replace with one you measured).
+
+The last check and a floor for each case close two gaps. Without `tool_results`, the refund case passes on a refund that was refused: a bot that calls `return_check`, then `issue_refund` with the amount as the text `"1999"` (refused by the strict check, so nothing is paid), and answers "Sorry, I cannot refund £19.99." holds the phrase "£19.99" and the right tools in the right order. A test scripts that bot and the check fails it. And the bar alone lets one whole case fail: 18 runs need 15 passes, so a bot that fails every run of one case scores 83.3% and clears 80%. `check_each_case` fails the evaluation when any case passes in less than `MIN_CASE_PASS_RATE` (0.5, at least half, so two runs of three; also made up) of its own runs, and `python main.py eval` runs both. Each run of `eval` gets a new graph with an empty ledger, so the second run of the refund case is not refused because the first one paid. The checks still read only what the run returns, not the ledger: a refund that the model reports wrongly after it was paid is caught only by the phrase check.
+
+The trajectory is worth its check. A test scripts two faults: a bot that answers "Where is order ord-1002?" with the right words and never calls `order_status`, and a bot that searches the policies when it is only greeted. The phrase check passes for both, the trajectory check fails for both, and the pass rate falls to 4 in 6. A bot that guesses is wrong even when its guess is right.
+
+The tests use the scripted fake model, so they check the **wiring** of the evaluation, not the quality of a model. `python main.py eval` runs the golden set against a real model. The lesson leaves out lesson 13's rubric scorer, which needs a second model as a judge.
+
+A paused refund is not in the golden set, because it needs a person. It is covered by the tests of Part 4, which play the person.
+
+### Part 7: the redacted trace (lesson 14)
+
+`ask` and `decide` take an optional `TraceWriter`. With one, `make_config` adds a `TraceRecorder`, a callback handler that writes one JSON line for every step of the run (the graph, each node, each model call, each tool call). Every record goes through `redact_value` inside `TraceWriter.write`, the one door: emails, long numbers, keys, tokens and passwords become labels, and a value under a secret key such as `api_key` is replaced without being read. The net is smaller than lesson 14's (it leaves out `Authorization: Basic` and web tokens), and it has the same holes and the same false positives, which lesson 14 lists. Redaction comes first and the cut to 300 characters after, so a key that straddles the cut is not left as half a key. The file is created private, with mode `0600` (the owner may read and write it and nobody else may, as in lesson 14). A record keeps at most 300 characters of any text, as in lesson 14, so that a trace stays small.
+
+**Run ids and trace ids are kept whole.** The reply carries a `trace_id` so that the file can be searched for it, and it is the run id of the outermost step. A run id is a **UUID**, a long label made of the digits 0 to 9 and the letters a to f in groups, and about 1 in 85 start with two groups made only of digits (`94857231-9126-4bc7-...`), which the pattern for long numbers would cut up, so the id in the reply would not be in the file. `redact_value` therefore keeps a value under `run_id`, `parent_run_id` or `trace_id` when it is exactly a UUID. A UUID holds only the digits 0 to 9 and the letters a to f, so it cannot hold a secret. Any other value under those keys is redacted like all text.
+
+**An approval pause is not a failure.** Checked by running it: when a node calls `interrupt`, LangChain reports it to the callbacks as an error of the type `GraphInterrupt`, whose text holds the whole question for the person (the order, the amount, the customer). A recorder that treats every error alike would write that as a failed step. `on_chain_error` ends such a span with the status `paused` and writes nothing of the error. The run that resumes has its own trace id.
 
 ## Check questions
 
 ```question
-id: recap-seams
-prompt: The refund tool checks its arguments and the refund node asks a person above £50. Where do the faults that the capstone tests for mostly hide?
-options:
-  - Inside each tool, in its own code
-  - In the seams, where one part hands work to another
-  - In the model, which no test can reach
-answer: In the seams, where one part hands work to another
+id: pay-last
+prompt: Why does the refund node pay after the interrupt and not before, and what does the person's edit change?
+answer: When a paused graph resumes, the node runs again from its first line, so anything before the interrupt runs twice. The checks are harmless to repeat and a payment is not. An edit changes the amount that is paid, which must not be more than the order total.
 explanation: >-
-  A refund tool that is safe on its own is not safe if the graph can reach it without the approval step, and a memory that is
-  correct for one customer is not correct if two customers can share a conversation. Each join gets its own test.
+  The checkpointer saves the paused run and the resume loads it, but the node itself starts over. A payment placed before the
+  interrupt would be made when the question is first asked and again on the resume, and it would be made before the person
+  had decided anything. The test counts the ledger and the model calls after a resume: one payment, one more model call.
 ```
 
 ```question
-id: recap-identity
-prompt: Which part of the program decides whose orders a tool may see?
-options:
-  - The model, from the customer's words
-  - The program, which injects the customer id from the graph's state
-  - The tool's description, which tells the model the rule
-answer: The program, which injects the customer id from the graph's state
+id: whose-order
+prompt: A model that is shown the order tools writes another customer's id in the arguments. Why does the tool still answer as the right customer, and what does a customer learn by asking for someone else's order?
+answer: The customer id is an injected argument that LangGraph fills from the state of the graph and leaves out of the model's schema, so the model's value is ignored. An order of someone else gives the same answer as an order that does not exist, so the customer learns nothing about which ids exist.
 explanation: >-
-  Anything that the model writes can be wrong or steered by a customer's text. The customer id comes from the program (and in
-  production from a sign-in), and the model never sees it in the tool's schema.
+  Anything that the model writes can be wrong or can be steered by a customer's text, so the identity of the customer comes from
+  the program. This lesson trusts the id that the caller passes in; a real service finds it out with a sign-in, which this lesson does not build.
 ```
 
 ```question
-id: recap-pay-last
-prompt: Why does a node that pauses with interrupt do its payment after the interrupt?
-options:
-  - Because LangGraph runs the paused node again from its first line when it resumes
-  - Because interrupt deletes the state that was saved before it
-  - Because the model is called again before the node resumes
-answer: Because LangGraph runs the paused node again from its first line when it resumes
+id: stop-and-limit
+prompt: What is the difference between the stop rule and the recursion limit, and why does the stop rule check the count before the model call?
+answer: The stop rule is the bot's own count of model calls for one question (6), and it hands the customer to a person. The recursion limit is LangGraph's cap on steps for a run (25), a second fence that raises an error if the graph is wired wrongly. Checking before the call means that a looping bot makes six calls and not seven, and the last call is not paid for in vain.
 explanation: >-
-  Everything before the interrupt runs twice. Checks are harmless to repeat; a payment is not, and it would also be made before the
-  person had decided.
+  A looping run takes 15 steps before the stop rule ends it, so the limit never fires for a correct graph. With the stop rule
+  switched off, the limit does end the run with GraphRecursionError, which is why it stays.
 ```
 
 ```question
-id: recap-eval-vs-test
-prompt: What is the difference between a test with a fake model and an evaluation with a golden set?
-options:
-  - There is none; both measure the model
-  - A test checks your code with answers written in advance; an evaluation measures a real model on fixed questions, several runs each
-  - A test needs a network and an evaluation does not
-answer: A test checks your code with answers written in advance; an evaluation measures a real model on fixed questions, several runs each
+id: trajectory-check
+prompt: A bot gives the right words for "Where is order ord-1002?" but never calls order_status. Which checks pass, and why does the golden set include the trajectory?
+answer: The answered, contains and tool_results checks pass, and the trajectory check fails. A bot that does not look the order up has guessed, and a guess that happens to be right is still a fault that will show up on the next order.
 explanation: >-
-  A fake model is always the same, so a test is fast, free and repeatable, and it proves the wiring. Only a real model shows how
-  good the answers are, and because it varies, an evaluation asks each question more than once and reports a pass rate.
+  The phrase check reads only the answer. The trajectory reads what the bot did to get it, and a case with an empty list of tools
+  also fails a bot that calls a tool when it should not.
 ```
 
-## Further reading
+```question
+id: strict-pence
+prompt: Why is amount_pence a strict whole number, and what goes wrong with a float?
+answer: A strict whole number refuses True, "4500" and 4500.0 instead of converting them, so the amount that is paid is exactly the amount that was checked. A float gives 1998 pence for £19.99 and 28 for £0.29, because most decimal fractions cannot be stored exactly as a float.
+explanation: >-
+  Money is counted in pence as whole numbers, and typed pounds are turned into pence with Decimal. A conversion that guesses,
+  or that rounds down by a penny, pays the wrong amount and nobody is told.
+```
 
-- [LangChain agents](https://docs.langchain.com/oss/python/langchain/agents)
-- [LangChain tools](https://docs.langchain.com/oss/python/langchain/tools)
-- [LangChain middleware](https://docs.langchain.com/oss/python/langchain/middleware/overview)
-- [Retrieval in LangChain](https://docs.langchain.com/oss/python/langchain/retrieval)
-- [The LangGraph graph API](https://docs.langchain.com/oss/python/langgraph/graph-api)
-- [LangGraph persistence](https://docs.langchain.com/oss/python/langgraph/persistence)
-- [LangGraph interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts)
-- [LangGraph streaming](https://docs.langchain.com/oss/python/langgraph/streaming)
-- [MCP in LangChain](https://docs.langchain.com/oss/python/langchain/mcp)
-- [The Model Context Protocol](https://modelcontextprotocol.io/)
-- [Pydantic models](https://pydantic.dev/docs/validation/latest/concepts/models/)
-- [Tool calling in Ollama](https://docs.ollama.com/capabilities/tool-calling)
+## Hands-on
 
-**Next:** take the pattern of the capstone (a graph where each risky step has its own node, its own checks and its own test) to a problem of your own.
+Open **Your code**. This lesson has one more file in the folder, `pytest.ini`, which makes pytest print each failure in a short form, leave out the list of failures at the end and leave out the captured output, so that the output of the unfinished starter stays short. Leave it as it is. In `main.py`, the settings, the data (`DOCUMENTS`, `ORDERS`), the tools, `RefundArgs`, `ReviewDecision`, `parse_answer`, `escalate_node`, `decide`, `to_result`, `return_refusal`, `saveable_reply`, the evaluation's `score_run`, `evaluate`, `pass_rate` and `check_each_case`, the redaction patterns, `redact_text`, `is_secret_key`, the whole `TraceRecorder` and `read_trace` are written for you. Write seventeen functions. The tests are the specification, so read `test_main.py` first, and read the comment above each function.
+
+Retrieval and memory:
+
+- `retrieve(store, question)` finds the passages that match well enough.
+- `facts_namespace(customer_id)`, `remember_node(state, store=...)` and `system_prompt_for(facts)` keep one customer's facts apart and put them in the prompt.
+
+The graph:
+
+- `route_after_agent(reply)` says where a model reply goes next, and `make_agent_node(model, tools)` makes the node that asks the model, with the stop rule.
+- `check_decision(decision, total)` and `make_refund_node(ledger)` check a refund, ask a person when it is large and pay once.
+- `build_support_graph(...)` wires the nodes and compiles the graph with the checkpointer and the store.
+
+Asking:
+
+- `thread_id_for(customer_id, conversation)` joins the customer and the conversation.
+- `make_config(customer_id, conversation, writer)` makes the config and the trace id of one run.
+- `ask(graph, customer_id, conversation, question, writer)` runs one question.
+
+Scoring and tracing:
+
+- `trajectory_match(used, expected, strict=...)`, `contains(answer, phrases)` and `check_threshold(rate, minimum)` are the scorers and the bar.
+- `redact_value(value)` makes any value safe and small, and `TraceWriter.write(record)` is the only way into the file.
+
+The tests use the scripted fake model, fake word-counting embeddings and a folder of the test's own for traces, so they need no Ollama and no network, and none starts a server. A fixture makes opening a socket or starting a program fail a test, and another fails a test that leaves a thread running. Every test has a time limit of 20 seconds (far more than any of them needs, and short enough to notice a hang), and on Linux and macOS an alarm interrupts a test that hangs. They take a few seconds.
+
+When you first run the tests on the starter, 20 of the 85 pass and 65 fail. That is expected, and nothing is broken: the tests that pass check the code that is written for you (such as the tools, `parse_answer` and `redact_text`), so they need none of your functions. The 65 that fail are the ones that your seventeen functions make pass.
+
+Then run it for real. Make sure Ollama is running and that `ollama pull llama3.2` and `ollama pull nomic-embed-text` have finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/16/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
+
+```sh
+python main.py "What is your returns policy?"
+python main.py "Where is order ord-1002?"
+python main.py "Please refund order ord-1004 in full."
+python main.py eval
+```
+
+`main.py` asks as the customer `cust-1001`, who owns the orders `ord-1001` to `ord-1004`. The third question is for £75.00, so the bot pauses and asks you, the person, to type `approve`, `edit 45.50` or `reject Item was used`. The line at the end names the tools that were used, the trace id and the payments. Each run starts with a new memory, because `InMemoryStore` ends with the program. A small model may skip a tool or word an answer differently; the trace shows what it did, and `eval` shows how often it passes. Then try these:
+
+- In `make_refund_node`, move the payment above the `interrupt` and run the tests. Read which fail and why. Then take the `interrupt` out and see which fail.
+- In the refund step, leave out the check of `return_refusal` and run the tests. Then ask for a refund of `ord-1003`.
+- Change `AUTO_REFUND_LIMIT_PENCE` to 10000 and see which tests notice. Then ask for the £75.00 refund again.
+- In `thread_id_for`, return only the conversation's name and see which tests fail. In `facts_namespace`, file every customer under one label.
+- In `order_status`, remove the owner check and run the tests.
+- Set `MAX_STEPS` to 1000 and `RECURSION_LIMIT` to 9 and watch the limit end a looping model.
+- Ask with a made-up key and email address in the question, then open `traces.jsonl` and look for them. In `TraceWriter.write`, write `record` in place of `redact_value(record)` and look again.
+- Ask a question and search `traces.jsonl` for the trace id that `main.py` printed.
+- In `contains`, use `any` in place of `all`, in `trajectory_match` ignore the order, and in `check_threshold` use `<=`. Count the failures each causes.
+
+## Recap and next
+
+You built one support agent that combines everything in the course. A graph with five nodes: `remember` saves a customer's facts in a store, `agent` calls the model with four tools and the facts in its system prompt, `tools` runs the lookups and the policy search, `refund` checks a refund, pauses for a person when it is over £50 and pays last, and `escalate` hands a looping or empty-handed run to a person. Policy answers come from retrieval over the shop's documents and refuse when nothing matches. The customer's id comes from the program and not from the model, an order of someone else looks like no order, and a customer's conversation and memory are filed under the customer's id. Money is whole pence, strict from the model's arguments to the person's typed pounds. A stop rule counts model calls before each call, and a recursion limit stands behind it. A golden set scores the bot with a phrase check, a trajectory check and a check of the tools' results, with a floor for each case as well as a bar for the whole set, and a trace of every run is written through one redaction door that keeps run ids whole.
+
+### What to do next
+
+This lesson ends where a production service begins. None of the following is in this course or in `requirements.lock`, so each is a new dependency or a new service to add in its own change, with its version pinned and its documentation read for what it sends and where.
+
+- **A database for the memories.** `InMemorySaver` and `InMemoryStore` forget everything when the program ends. Lesson 9 names Postgres, a database, and the `langgraph-checkpoint-postgres` package, which has a saver and a store. It is **not installed** here. You would also need a running database, and a paused refund would then survive a restart, which matters when a person takes hours to decide.
+- **Sign-in.** A conversation name is not a password. A service for customers has to find out who is asking (a login, through an identity provider that you choose: a service whose job is to sign people in) and pass that customer id to `ask`, so that nobody can open another customer's conversation by guessing a name. Nothing for this is installed.
+- **Payments that cannot repeat.** The ledger here is a list. A real payment system needs a key that makes a repeated request do nothing, so that a crash between paying and saving the state cannot pay twice.
+- **Hosted tracing.** The trace in this lesson is a file. Lesson 14 names LangSmith (its Python client, `langsmith`, is installed as a dependency of `langchain-core`, and the course does not use it), OpenTelemetry and Langfuse (neither is installed). Whatever receives your traces receives what your redaction leaves in them, so try it with made-up conversations first.
+- **A real model.** Run `python main.py eval` with `llama3.2`, read which cases fail, and change the prompt or the tool descriptions until the pass rate is steady. A paid provider is a new package, a key kept in an environment variable and a spending limit set before the first call, and it is never needed to finish this course.
+- **Serving it.** Lesson 15 runs a graph as a service on your own computer with limits, a lock for each thread and errors that show no traceback. `ask` and `decide` are the two functions such a service would call.
+
+You have now built a first model call, structured output, tools, an agent, middleware, retrieval, a graph, memory, human approval, a multi-agent graph, MCP tools, tests and evaluations, tracing and a service, and put them in one agent. Take the pattern (a graph where each risky step has its own node, its own checks and its own test) to a problem of your own.

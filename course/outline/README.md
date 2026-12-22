@@ -1,6 +1,6 @@
 # Course outline
 
-The 15 lessons of the course, with their learning goals. All 15 are written: each lesson lives in `course/exercises/<NN>/` and in `course/course.json`, with its check questions, starter, tests and solution, and its stub here points to it.
+The 16 lessons of the course, with their learning goals. All 16 are written: each lesson lives in `course/exercises/<NN>/` and in `course/course.json`, with its check questions, starter, tests and solution, and its stub here points to it.
 
 | # | Lesson | You build |
 |---|---|---|
@@ -17,5 +17,6 @@ The 15 lessons of the course, with their learning goals. All 15 are written: eac
 | 11 | [Multi-agent graphs](11-multi-agent-graphs/README.md) | A supervisor with two specialist subgraphs. |
 | 12 | [MCP tools in agents](12-mcp-tools-in-agents/README.md) | An agent that uses an MCP server's tools. |
 | 13 | [Testing and evaluation](13-testing-and-evaluation/README.md) | Fake models, a golden set of questions, scoring. |
-| 14 | [Observability and running it](14-observability-and-running-it/README.md) | Tracing on a local, free stack; running the graph as a service on your laptop. |
-| 15 | [Capstone](15-capstone/README.md) | A support agent combining RAG, tools, memory and human approval. |
+| 14 | [Observability](14-observability/README.md) | Tracing on a local, free stack, with redaction. |
+| 15 | [Running it as a service](15-running-it-as-a-service/README.md) | The support bot as a service on your laptop. |
+| 16 | [Capstone](16-capstone/README.md) | A support agent combining RAG, tools, memory and human approval. |

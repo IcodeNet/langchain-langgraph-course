@@ -4,6 +4,8 @@
 
 **What was reviewed:** every lesson in `course/exercises/01` to `15` and the recap step `16`. For each one: the lesson text, the check questions and their answers, the hands-on instructions, the starter (`problem/`), the tests and the solution. The README and `AGENTS.md` were read too.
 
+**Numbering.** This report uses the numbers that the course had when it was reviewed. Lesson 14, Observability and running it, is split in two (see finding 1 under "Larger problems"): lesson 14 is Observability and lesson 15 is Running it as a service, so the capstone that this report calls lesson 15 is lesson 16, and the recap that it calls step 16 is step 17. The file paths in the tables point to the current files.
+
 **How claims were checked:** the pinned packages were installed from `requirements.lock` into a fresh virtual environment (Python 3.13), and the specific API claims were checked by running small scripts against them and by reading the library source in `site-packages`. Examples: the default recursion limit (10007), the order in which middleware hooks run, the `PIIMiddleware` output for each strategy, the `Command(resume=None)` error, the store's 10-item default for `search`, the error messages that the lessons quote, the fake-embedding scores that lessons 7 and 15 quote, and the `interrupt(..., response_schema=...)` signature. Nearly every claim matched the installed versions.
 
 ## Summary and verdict
@@ -100,7 +102,7 @@ The store traps (a value that is not a dictionary, the full-stop and empty label
 
 | Issue | Kind | Severity | Fixed | File and line |
 |---|---|---|---|---|
-| 58 of the starter's 111 tests already pass, and the lesson does not say that some tests check code that is written for you. Lessons 10, 11 and 15 now give the counts of the first run and say why some tests pass. | clarity | nice to have | yes, in #39 | `course/exercises/10/README.md:190`, `11/README.md:164`, `15/README.md:193` |
+| 58 of the starter's 111 tests already pass, and the lesson does not say that some tests check code that is written for you. Lessons 10, 11 and 15 now give the counts of the first run and say why some tests pass. | clarity | nice to have | yes, in #39 | `course/exercises/10/README.md:190`, `11/README.md:164`, `16/README.md:193` |
 
 The "before, before, after" replay, the `UnboundLocalError` for `Command(resume=None)`, the error outside a runnable context, the static breakpoint and the `response_schema` parameter were all checked.
 
@@ -130,17 +132,17 @@ The `describe_tool` one-liner in the hands-on was run and prints the three tools
 
 | Issue | Kind | Severity | Fixed | File and line |
 |---|---|---|---|---|
-| "such as the SQLite or Postgres ones that lesson 9 names". Lesson 9 names only Postgres. | error | should fix | yes | `course/exercises/14/README.md:143` |
+| "such as the SQLite or Postgres ones that lesson 9 names". Lesson 9 names only Postgres. | error | should fix | yes | `course/exercises/15/README.md` (Running it as a service) |
 | `handle_tool_error=True` was credited to lesson 13. It is taught in lesson 5. | clarity | nice to have | yes | `course/exercises/14/README.md:75` |
-| This is the biggest jump in the course: 20 functions to write, and Starlette, ASGI, uvicorn, HTTP status codes, server-sent events, CORS preflight, file modes, threads and locks all at once, none of them taught before. It is also the longest lesson (277 lines). | flow | should fix | no | `course/exercises/14/README.md` |
-| The `curl` commands quote JSON with single quotes, which does not work in Windows `cmd` or PowerShell. The lesson mentions `curl.exe` but not the quoting. It now gives `Invoke-RestMethod` forms, and `curl.exe` with the body read from a file. | clarity | nice to have | yes, in #39 | `course/exercises/14/README.md:265-279` |
+| This is the biggest jump in the course: 20 functions to write, and Starlette, ASGI, uvicorn, HTTP status codes, server-sent events, CORS preflight, file modes, threads and locks all at once, none of them taught before. It is also the longest lesson (277 lines). | flow | should fix | yes, split into two lessons | `course/exercises/14/README.md`, `course/exercises/15/README.md` |
+| The `curl` commands quote JSON with single quotes, which does not work in Windows `cmd` or PowerShell. The lesson mentions `curl.exe` but not the quoting. It now gives `Invoke-RestMethod` forms, and `curl.exe` with the body read from a file. | clarity | nice to have | yes, in #39 | `course/exercises/15/README.md` (Running it as a service) |
 
 ### Lesson 15: Capstone
 
 | Issue | Kind | Severity | Fixed | File and line |
 |---|---|---|---|---|
-| "Nothing here is new in kind", but `ToolNode` and `InjectedState` are used for the first time here (no earlier lesson mentions them). Part 2 explains both, so the text now names them as the two new helpers, and #39 explains each in plain English with a documentation link. Teaching them in an earlier lesson would remove the exception. | flow | should fix | partly, more in #39 | `course/exercises/15/README.md:7,58-62` |
-| `ToolNode(..., handle_tool_errors=True)` was credited to "lessons 4 and 13", which never use `ToolNode`. It now points at the `tools` node of `create_agent` and `handle_tool_error=True` (lessons 5 and 13). | error | nice to have | yes | `course/exercises/15/README.md:60` |
+| "Nothing here is new in kind", but `ToolNode` and `InjectedState` are used for the first time here (no earlier lesson mentions them). Part 2 explains both, so the text now names them as the two new helpers, and #39 explains each in plain English with a documentation link. Teaching them in an earlier lesson would remove the exception. | flow | should fix | partly, more in #39 | `course/exercises/16/README.md:7,58-62` |
+| `ToolNode(..., handle_tool_errors=True)` was credited to "lessons 4 and 13", which never use `ToolNode`. It now points at the `tools` node of `create_agent` and `handle_tool_error=True` (lessons 5 and 13). | error | nice to have | yes | `course/exercises/16/README.md:60` |
 
 The claims about `BagOfWordsEmbeddings` scores (0.20 and 0.52, and nothing for the colour question) and the step count of a looping run (15) were checked.
 
@@ -148,7 +150,7 @@ The claims about `BagOfWordsEmbeddings` scores (0.20 and 0.52, and nothing for t
 
 | Issue | Kind | Severity | Fixed | File and line |
 |---|---|---|---|---|
-| The recap of step 1.3 says that code needs fields "such as an order id and a reason". Lesson 3's schema is category, priority and summary. | error | should fix | yes | `course/exercises/16/README.md:23` |
+| The recap of step 1.3 says that code needs fields "such as an order id and a reason". Lesson 3's schema is category, priority and summary. | error | should fix | yes | `course/exercises/17/README.md:23` |
 
 ### README
 
@@ -159,10 +161,10 @@ The claims about `BagOfWordsEmbeddings` scores (0.20 and 0.52, and nothing for t
 
 ## Larger problems not fixed, with a suggested fix
 
-1. **Lesson 14 is too big for one step.** Split it in two: 14a, tracing (callbacks, spans, redaction, reading the tree), and 14b, serving (Starlette, limits, locks, errors). Or keep one step and make most of the serving code written for the learner, leaving `parse_chat_request`, `ThreadLocks.hold`, `answer_chat` and `guarded` as the exercise. Each new web term (status code, header, preflight) deserves one line of explanation in a short glossary at the top.
+1. **Lesson 14 is too big for one step.** (Fixed: lesson 14 is split into lesson 14, Observability, with twelve functions to write, and lesson 15, Running it as a service, with eight. Lesson 15's `main.py` holds lesson 14's tracing code, written for you.) Split it in two: 14a, tracing (callbacks, spans, redaction, reading the tree), and 14b, serving (Starlette, limits, locks, errors). Or keep one step and make most of the serving code written for the learner, leaving `parse_chat_request`, `ThreadLocks.hold`, `answer_chat` and `guarded` as the exercise. Each new web term (status code, header, preflight) deserves one line of explanation in a short glossary at the top.
 2. **Lesson 6 runs ahead of lessons 9 and 10.** Keep the human-approval middleware, but move most of the interrupt detail (the rules for `__interrupt__`, resume and resuming with nothing waiting) to a short "you will meet this properly in lesson 10" note, or move the approval part of lesson 6 after lesson 10.
 3. **`ToolNode` and `InjectedState` appear first in the capstone.** Add a paragraph and a test to lesson 8 or 11 that uses `ToolNode`, and one to lesson 13 that injects state into a tool, so that the capstone is purely an assembly.
-4. **Starters that pass many tests.** (Fixed in #39 for lessons 7, 10, 11 and 15. Lesson 13's starter passes 26 of 95 tests and lesson 14's passes 9 of 85, and neither says so yet.) Add one sentence to lessons 10, 11 and 15 (and wherever more than a few starter tests pass): "Some tests already pass: they check code that is written for you." Do the same for the fixture "errors" in lesson 7.
+4. **Starters that pass many tests.** (Fixed in #39 for lessons 7, 10, 11 and 15. Lesson 13's starter passes 26 of 95 tests and does not say so yet. Lessons 14 and 15 give the counts of their first run: 7 of 44 and 7 of 48.) Add one sentence to lessons 10, 11 and 15 (and wherever more than a few starter tests pass): "Some tests already pass: they check code that is written for you." Do the same for the fixture "errors" in lesson 7.
 5. **No real-model evidence.** The course never records a run with `llama3.2`. Before listing, run `python main.py` in lessons 3, 4, 5, 7, 8, 11, 13 and 15 (and `python main.py eval` in 15) on a laptop with Ollama, and record the pass rates and the failures in a review. Retune `MIN_SCORE` for `nomic-embed-text` in lessons 7 and 15, or say plainly what value the learner should expect.
 6. **Windows commands.** (Lesson 14 is fixed in #39. The lesson 12 one-liner is still unchecked on PowerShell.) Give `curl.exe` examples with escaped double quotes (lesson 14), and check the `python -c "..."` one-liner in lesson 12 on PowerShell.
 7. **The two "doctor" commands.** (Fixed in #39.) Make the README say once, consistently, which command checks what.

@@ -15,5 +15,6 @@ For each step, write the one decision you would explain in a design review, and 
 - 1.11 Multi-agent graphs:
 - 1.12 MCP tools in agents:
 - 1.13 Testing and evaluation:
-- 1.14 Observability and running it:
-- 1.15 Capstone:
+- 1.14 Observability:
+- 1.15 Running it as a service:
+- 1.16 Capstone:

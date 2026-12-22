@@ -1,110 +1,77 @@
-"""Tests for lesson 15. They use the scripted fake model, word-counting fake embeddings and a folder of the test's own for traces. They need no
-Ollama, no API key and no network, and they start no server.
+"""Tests for lesson 15. They use the scripted fake model, a folder of the test's own for traces, and Starlette's test client, which calls the
+app directly in memory. They need no Ollama, no API key and no network, and no test opens a port.
 
-Four safeguards run around every test:
-- `no_network_or_processes` makes opening a socket or starting a program fail the test, and `no_threads_left` fails a test that leaves a thread running;
+Three safeguards run around every test:
+- `no_network` makes binding or connecting a socket (an endpoint for network traffic) fail the test;
 - `no_langsmith` switches LangChain's tracing to the LangSmith service off, whatever your environment says;
 - `bounded` stops a test that takes more than `TEST_SECONDS`: on Linux and macOS an alarm interrupts it where it hangs, and anywhere a test
-  that returns late is failed afterwards. A timer ends the whole run, with a traceback, if one hangs where an alarm cannot reach it.
+  that returns late is failed afterwards. A timer ends the whole run, with a traceback, if one hangs where an alarm cannot reach
+  it (and on Windows, which has no alarm).
 """
 
+import asyncio
 import faulthandler
 import json
 import logging
-import math
+import re
 import signal
 import socket
-import subprocess
 import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import ExitStack
+from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
-from course_support.fakes import BagOfWordsEmbeddings, ScriptedChatModel, scripted, tool_call_message
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-from langchain_ollama import ChatOllama, OllamaEmbeddings
+from course_support.fakes import ScriptedChatModel, scripted, tool_call_message
+from langchain_core.messages import AIMessage
+from langchain_ollama import ChatOllama
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.errors import GraphRecursionError
-from langgraph.store.memory import InMemoryStore
 from langsmith.run_helpers import tracing_context
-from pydantic import ValidationError
+import uvicorn
+from pydantic import Field
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.testclient import TestClient
 
 import main as lesson_main
 from main import (
-    AUTO_REFUND_LIMIT_PENCE,
-    DOCUMENTS,
-    EMBEDDING_MODEL_NAME,
-    ESCALATION_ANSWER,
-    FACTS_ROOT,
-    GOLDEN_CASES,
-    MAX_FACTS,
-    MAX_STEPS,
+    HOST,
+    KEEP_ALIVE_SECONDS,
+    MAX_BODY_BYTES,
+    MAX_CONNECTIONS,
+    MAX_MESSAGE_CHARS,
     MAX_TRACE_DEPTH,
     MAX_TRACE_ITEMS,
     MAX_TRACE_TEXT,
-    MAX_WHOLE_NUMBER,
-    MIN_CASE_PASS_RATE,
-    MIN_PASS_RATE,
-    MIN_SCORE,
     MODEL_NAME,
-    ORDERS,
+    PORT,
+    RECORD_KEYS,
     RECURSION_LIMIT,
     REDACTED,
-    REFUSAL,
-    RUNS_PER_CASE,
-    TOP_K,
-    Check,
-    EvalFailedError,
-    RefundArgs,
-    GoldenCase,
-    ReviewDecision,
-    RunResult,
-    SupportResult,
-    TraceRecorder,
+    REQUEST_TIMEOUT_SECONDS,
+    SHUTDOWN_SECONDS,
+    ApiError,
+    ChatRequest,
+    ShopService,
+    ThreadLocks,
     TraceWriter,
-    ask,
-    build_policy_store,
-    build_support_graph,
-    check_decision,
-    check_each_case,
-    check_threshold,
-    contains,
-    decide,
-    evaluate,
-    extract_facts,
-    facts_namespace,
-    format_passages,
-    is_secret_key,
-    make_config,
-    make_embeddings,
+    answer_chat,
+    build_tree,
+    create_app,
+    external_tracing_enabled,
+    make_bot,
     make_model,
-    make_search_tool,
     make_tools,
-    normalise,
-    order_status,
-    parse_answer,
-    pass_rate,
-    pounds,
+    parse_chat_request,
+    prepare_run,
+    read_body,
     read_trace,
-    redact_text,
-    redact_value,
-    remember_node,
-    retrieve,
-    return_check,
-    return_refusal,
-    route_after_agent,
-    saveable_reply,
-    saved_facts,
-    score_run,
-    system_prompt_for,
-    thread_id_for,
-    trajectory_match,
-    turn_tools,
-    waiting_requests,
+    server_config,
+    sse_event,
 )
 
 # The most seconds that one test may take, and the most before a timer ends the whole run (for a hang that an alarm cannot reach).
@@ -115,9 +82,6 @@ HARD_STOP_SECONDS = 60
 EMAIL = "sam.example@example.com"
 API_KEY = "sk-" + "a1b2c3d4" * 4
 PASSWORD = "hunter2"
-PHONE = "07700 900123"
-CUSTOMER = "cust-1001"
-OTHER = "cust-2002"
 
 # --- Safeguards that run around every test -----------------------------------------------------------------------------
 
@@ -132,7 +96,12 @@ def hard_stop():
 
 @pytest.fixture(autouse=True)
 def bounded():
-    """Stop a test that takes more than `TEST_SECONDS`, with an alarm where the system has one (Linux and macOS)."""
+    """Stop a test that takes more than `TEST_SECONDS`.
+
+    Where the system has alarms (Linux and macOS), an alarm interrupts a test that hangs, in Python code or in a wait, and fails it
+    with a message at that moment. Without alarms (Windows) the test is failed only after it returns, if it was late, and a test that never returns
+    is ended by `hard_stop`, which ends the whole run.
+    """
     started = time.monotonic()
     use_alarm = hasattr(signal, "SIGALRM") and threading.current_thread() is threading.main_thread()
     if use_alarm:
@@ -153,26 +122,14 @@ def bounded():
 
 
 @pytest.fixture(autouse=True)
-def no_network_or_processes(monkeypatch):
-    """Make opening a socket or starting a program fail the test. Nothing here needs either."""
+def no_network(monkeypatch):
+    """Make binding or connecting a socket fail the test. The in-memory test client needs neither."""
 
-    def refuse_socket(*args, **kwargs):
+    def refuse(*args, **kwargs):
         raise AssertionError("A test tried to use the network.")
 
-    def refuse_process(*args, **kwargs):
-        raise AssertionError("A test tried to start a program.")
-
-    monkeypatch.setattr(socket.socket, "__init__", refuse_socket)
-    monkeypatch.setattr(subprocess.Popen, "__init__", refuse_process)
-
-
-@pytest.fixture(autouse=True)
-def no_threads_left():
-    """Fail a test that leaves a thread running."""
-    before = {thread.ident for thread in threading.enumerate()}
-    yield
-    left = [thread.name for thread in threading.enumerate() if thread.ident not in before]
-    assert not left, f"A test left threads running: {left}"
+    for name in ("bind", "connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, name, refuse)
 
 
 @pytest.fixture(autouse=True)
@@ -182,1121 +139,758 @@ def no_langsmith():
         yield
 
 
-@contextmanager
-def watching_hooks():
-    """Fail the test if LangChain logs that a callback hook failed (LangChain swallows a handler's errors and logs a warning)."""
-    __tracebackhide__ = True
-    failures: list[str] = []
+@pytest.fixture
+def make_client():
+    """Make test clients that are closed when the test ends. A client in memory opens no socket."""
+    stack = ExitStack()
 
-    class Catch(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            failures.append(record.getMessage())
+    def make(app: Starlette, **options: Any) -> TestClient:
+        # The service refuses a body that is not declared as JSON, so a client that sends raw bytes says so, as a real client would.
+        options.setdefault("headers", {"Content-Type": "application/json"})
+        return stack.enter_context(TestClient(app, **options))
 
-    manager_log = logging.getLogger("langchain_core.callbacks.manager")
-    catcher = Catch(level=logging.WARNING)
-    manager_log.addHandler(catcher)
-    try:
-        yield
-    finally:
-        manager_log.removeHandler(catcher)
-    if failures:
-        raise AssertionError("A callback hook failed: " + "; ".join(failures[:2]))
-
-
+    yield make
+    stack.close()
 # --- Helpers ------------------------------------------------------------------------------------------------------------
 
 
-@dataclass
-class Bot:
-    graph: Any
-    model: ScriptedChatModel
-    store: InMemoryStore
-    saver: InMemorySaver
-    ledger: list[tuple[str, int]]
-    embeddings: BagOfWordsEmbeddings
 
 
-def a_bot(*replies, model: ScriptedChatModel | None = None) -> Bot:
-    """The support graph with a scripted model, fake embeddings, and a store, a checkpointer and a ledger of its own."""
+def ask_for(name: str, order_id: str, call_id: str = "call_1", usage: dict | None = None) -> AIMessage:
+    """A scripted reply that asks for one tool, with token usage when it is given."""
+    reply = tool_call_message(name, {"order_id": order_id}, call_id=call_id)
+    if usage:
+        reply.usage_metadata = usage  # type: ignore[assignment]
+    return reply
+
+
+def a_app(tmp_path: Path, *replies, model: ScriptedChatModel | None = None, **options) -> tuple[Starlette, ScriptedChatModel, Path]:
+    """An app with a scripted model and a trace file of its own."""
     __tracebackhide__ = True
     model = model if model is not None else scripted(*replies)
-    embeddings, store, saver, ledger = BagOfWordsEmbeddings(), InMemoryStore(), InMemorySaver(), []
-    graph = build_support_graph(model, build_policy_store(embeddings), store, saver, ledger)
-    return Bot(graph, model, store, saver, ledger, embeddings)
+    path = tmp_path / "traces.jsonl"
+    return create_app(model, path, **options), model, path
 
 
-def say(bot: Bot, text: str = "hello", customer: str = CUSTOMER, conversation: str = "c1", writer=None) -> SupportResult:
+def post_chat(client: TestClient, message: str = "Where is order ord-1002?", thread: str = "t1", **kwargs):
     __tracebackhide__ = True
-    with watching_hooks():
-        return ask(bot.graph, customer, conversation, text, writer)
+    return client.post("/chat", json={"thread_id": thread, "message": message}, **kwargs)
 
 
-def refund_call(order_id: str = "ord-1004", amount: Any = 7500, call_id: str = "call_issue_refund") -> AIMessage:
-    return tool_call_message("issue_refund", {"order_id": order_id, "amount_pence": amount}, call_id=call_id)
+def events_of(text: str) -> list[tuple[str, dict]]:
+    """Read server-sent events: blocks separated by a blank line, each with an `event:` line and a `data:` line."""
+    __tracebackhide__ = True
+    events = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.split("\n"))
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
 
 
-def system_text(call: list) -> str:
-    """The system message of one model call."""
-    assert isinstance(call[0], SystemMessage)
-    return call[0].text
+def eventually(check, seconds: float = 3.0) -> bool:
+    """Try `check()` until it is true or the time is up. LangChain may call a handler a moment after a run ends."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.02)
+    return bool(check())
 
 
-def tool_answers(bot: Bot, call_index: int = 1) -> list[ToolMessage]:
-    """The tool messages that the model was shown at one of its calls."""
-    return [message for message in bot.model.calls[call_index] if isinstance(message, ToolMessage)]
+class HangingModel(ScriptedChatModel):
+    """A model that waits for `gate` before it answers, so that a test can make a question run out of time."""
+
+    gate: Any = Field(default_factory=threading.Event)
+
+    def _generate(self, *args, **kwargs):
+        self.gate.wait(10)
+        return super()._generate(*args, **kwargs)
+
+    def _stream(self, *args, **kwargs):
+        self.gate.wait(10)
+        yield from super()._stream(*args, **kwargs)
 
 
-# --- The settings --------------------------------------------------------------------------------------------------------
+class SlowStreamModel(ScriptedChatModel):
+    """A model that takes a moment before it answers, whether it is asked to answer or to stream, so that two questions overlap."""
+
+    def _generate(self, *args, **kwargs):
+        time.sleep(0.1)
+        return super()._generate(*args, **kwargs)
+
+    def _stream(self, *args, **kwargs):
+        time.sleep(0.1)
+        yield from super()._stream(*args, **kwargs)
 
 
-def test_the_models_are_ollama_models_at_temperature_zero():
+class ExplodingModel(ScriptedChatModel):
+    """A model that fails with an error whose text holds a secret, as a connection error that shows its address can."""
+
+    def _generate(self, *args, **kwargs):
+        raise RuntimeError(f"connection failed, password={PASSWORD}, key {API_KEY}")
+
+    def _stream(self, *args, **kwargs):
+        raise RuntimeError(f"connection failed, password={PASSWORD}, key {API_KEY}")
+
+
+def a_record(run_id: str, parent: str | None = None, **changes) -> dict[str, Any]:
+    """A trace record with every required key."""
+    record = {
+        "trace_id": "trace-1",
+        "run_id": run_id,
+        "parent_run_id": parent,
+        "kind": "chain",
+        "name": run_id,
+        "thread_id": None,
+        "started_at": "2026-12-20T10:00:00.000000+00:00",
+        "duration_ms": 1.0,
+        "status": "ok",
+        "input": None,
+        "output": None,
+        "usage": None,
+        "error": None,
+    }
+    return record | changes
+
+
+# --- Settings ------------------------------------------------------------------------------------------------------------
+
+
+def test_the_settings_listen_on_this_computer_only_and_limit_requests():
+    assert (HOST, PORT) == ("127.0.0.1", 8000)
+    assert (MAX_BODY_BYTES, MAX_MESSAGE_CHARS, REQUEST_TIMEOUT_SECONDS) == (4096, 500, 30)
+    assert (MAX_CONNECTIONS, KEEP_ALIVE_SECONDS, SHUTDOWN_SECONDS) == (20, 3, 10)
+    assert (MAX_TRACE_TEXT, MAX_TRACE_ITEMS, MAX_TRACE_DEPTH, REDACTED) == (300, 20, 6, "[redacted]")
+    assert MODEL_NAME == "llama3.2"
+    assert "trace_id" in RECORD_KEYS
+
+
+def test_make_model_is_a_local_ollama_model_with_temperature_zero():
     model = make_model()
     assert isinstance(model, ChatOllama)
     assert (model.model, model.temperature) == (MODEL_NAME, 0)
-    assert MODEL_NAME == "llama3.2"
-    embeddings = make_embeddings()
-    assert isinstance(embeddings, OllamaEmbeddings)
-    assert embeddings.model == EMBEDDING_MODEL_NAME == "nomic-embed-text"
-
-
-def test_the_settings():
-    assert (AUTO_REFUND_LIMIT_PENCE, MAX_STEPS, TOP_K, FACTS_ROOT, MAX_FACTS) == (5000, 6, 2, "customers", 50)
-    assert 0 < MIN_SCORE < 0.5
-    assert MAX_FACTS > 10  # the store's own default page is 10
-    assert (RUNS_PER_CASE, MIN_PASS_RATE, MIN_CASE_PASS_RATE) == (3, 0.8, 0.5)
-    assert MAX_WHOLE_NUMBER == 2**63 - 1
-    assert pounds(AUTO_REFUND_LIMIT_PENCE) == "£50.00"
-
-
-def test_the_stop_rule_ends_a_run_before_the_recursion_limit():
-    """The longest run (a model that never stops asking for a tool) takes 15 steps, and the limit is above that."""
-    bot = a_bot(*[tool_call_message("order_status", {"order_id": "ord-1002"}, call_id=f"c{i}") for i in range(MAX_STEPS + 2)])
-    config, _ = make_config(CUSTOMER, "c1")
-    inputs = {"messages": [HumanMessage("x")], "customer_id": CUSTOMER, "steps": 0, "status": "", "answer": ""}
-    steps = [event["step"] for event in bot.graph.stream(inputs, config, stream_mode="debug") if event["type"] == "task"]
-    assert max(steps) == len(steps) == 15
-    assert RECURSION_LIMIT > max(steps)
-
-
-def test_pounds_writes_pence_exactly():
-    assert [pounds(p) for p in (8950, 1999, 500, 5, 0, 24900)] == ["£89.50", "£19.99", "£5.00", "£0.05", "£0.00", "£249.00"]
-
-
-def test_the_data_is_synthetic_and_money_is_whole_pence():
-    for order in ORDERS.values():
-        assert isinstance(order["total_pence"], int) and order["total_pence"] > 0
-        assert order["owner"] in (CUSTOMER, OTHER)
-    assert {order["owner"] for order in ORDERS.values()} == {CUSTOMER, OTHER}
-    assert any(order["total_pence"] > AUTO_REFUND_LIMIT_PENCE and order["delivered_days_ago"] for order in ORDERS.values())
-    for document in DOCUMENTS:
-        assert document.id and document.metadata["title"]
-    assert len({document.id for document in DOCUMENTS}) == len(DOCUMENTS)
-
-
-# --- Policy questions: retrieval -----------------------------------------------------------------------------------------
-
-
-def test_build_policy_store_embeds_every_document_in_one_batch():
-    embeddings = BagOfWordsEmbeddings()
-    build_policy_store(embeddings)
-    assert embeddings.document_batches == [[document.page_content for document in DOCUMENTS]]
-
-
-def test_retrieve_finds_the_right_document_best_first_with_its_title():
-    store = build_policy_store(BagOfWordsEmbeddings())
-    asked = {
-        "What is your returns policy?": "returns",
-        "How much does delivery cost?": "delivery",
-        "How long is the warranty?": "warranty",
-        "Do you give support by phone?": "contact",
-    }
-    for question, source in asked.items():
-        passages = retrieve(store, question)
-        assert passages and passages[0].source == source, question
-        assert passages[0].title == next(d.metadata["title"] for d in DOCUMENTS if d.id == source)
-        assert passages[0].text == next(d.page_content for d in DOCUMENTS if d.id == source)
-        assert all(p.score >= MIN_SCORE for p in passages)
-        assert [p.score for p in passages] == sorted((p.score for p in passages), reverse=True)
-
-
-def test_retrieve_says_nothing_matches_instead_of_returning_the_least_bad_document():
-    store = build_policy_store(BagOfWordsEmbeddings())
-    assert retrieve(store, "Can I swap it for another colour?") == []
-    assert retrieve(store, "Hello!") == []
-    assert retrieve(store, "What is your returns policy?", min_score=0.99) == []
-    assert len(retrieve(store, "returns delivery warranty hours phone", k=4, min_score=0.0)) == 4
-    assert len(retrieve(store, "returns delivery warranty hours phone", k=1, min_score=0.0)) == 1
-
-
-def test_retrieve_checks_its_arguments_and_strips_the_question():
-    embeddings = BagOfWordsEmbeddings()
-    store = build_policy_store(embeddings)
-    for bad in ("", "   "):
-        with pytest.raises(ValueError, match="The question must not be empty."):
-            retrieve(store, bad)
-    with pytest.raises(ValueError, match="k must be at least 1."):
-        retrieve(store, "returns", k=0)
-    retrieve(store, "  What is your returns policy?  ")
-    assert embeddings.queries[-1] == "What is your returns policy?"
-
-
-def test_the_search_tool_gives_passages_with_their_source_or_the_refusal():
-    tool = make_search_tool(build_policy_store(BagOfWordsEmbeddings()))
-    assert tool.name == "search_policy"
-    found = tool.invoke({"question": "What is your returns policy?"})
-    assert found.startswith("[returns] Returns and refunds\n")
-    assert "30 days" in found
-    assert tool.invoke({"question": "Can I swap it for another colour?"}) == REFUSAL
-    passages = retrieve(build_policy_store(BagOfWordsEmbeddings()), "returns delivery", k=2, min_score=0.0)
-    assert format_passages(passages).count("\n\n") == 1
-    assert format_passages([]) == ""
-
-
-# --- The tools ------------------------------------------------------------------------------------------------------------
-
 
-def test_order_status_and_return_check_read_the_customers_orders():
-    assert "on its way" in order_status("ord-1002", CUSTOMER)
-    assert "delivered 12 days ago" in order_status("ord-1001", CUSTOMER)
-    assert "£19.99" in order_status("ord-1001", CUSTOMER)
-    assert "can be returned" in return_check("ord-1001", CUSTOMER)
-    assert "cannot be returned: it was delivered 45 days ago" in return_check("ord-1003", CUSTOMER)
-    assert "has not been delivered yet" in return_check("ord-1002", CUSTOMER)
-
-
-def test_the_return_window_includes_day_30_and_excludes_day_31(monkeypatch):
-    monkeypatch.setitem(ORDERS, "ord-3000", {"owner": CUSTOMER, "item": "cup", "total_pence": 500, "delivered_days_ago": 30})
-    monkeypatch.setitem(ORDERS, "ord-3001", {"owner": CUSTOMER, "item": "cup", "total_pence": 500, "delivered_days_ago": 31})
-    assert "can be returned" in return_check("ord-3000", CUSTOMER)
-    assert "cannot be returned" in return_check("ord-3001", CUSTOMER)
 
-
-def test_an_order_of_someone_else_looks_exactly_like_an_order_that_does_not_exist():
-    from langchain_core.tools import ToolException
-
-    messages = []
-    for tool, args in ((order_status, ("ord-2001", CUSTOMER)), (return_check, ("ord-2001", CUSTOMER)), (order_status, ("ord-9999", CUSTOMER))):
-        with pytest.raises(ToolException) as caught:
-            tool(*args)
-        messages.append(str(caught.value))
-    assert messages == ["Unknown order 'ord-2001'.", "Unknown order 'ord-2001'.", "Unknown order 'ord-9999'."]
-    assert "ord-2001" in order_status("ord-2001", OTHER)
-
-
-def test_the_model_sees_four_tools_and_cannot_choose_whose_order_to_look_up():
-    bot = a_bot("Hello.")
-    say(bot)
-    assert bot.model.bindings[-1]["tool_names"] == ["search_policy", "order_status", "return_check", "issue_refund"]
-    tools = {tool.name: tool for tool in make_tools(build_policy_store(BagOfWordsEmbeddings()))}
-    assert set(tools["order_status"].tool_call_schema.model_json_schema()["properties"]) == {"order_id"}
-    assert set(tools["return_check"].tool_call_schema.model_json_schema()["properties"]) == {"order_id"}
-    assert set(tools["issue_refund"].tool_call_schema.model_json_schema()["properties"]) == {"order_id", "amount_pence"}
-    # A model that names another customer anyway is still asking as the customer of the run.
-    bot = a_bot(tool_call_message("order_status", {"order_id": "ord-2001", "customer_id": OTHER}), "done")
-    say(bot, "Where is ord-2001?")
-    assert tool_answers(bot)[0].status == "error"
-    assert "teapot" not in tool_answers(bot)[0].content
-
-
-def test_the_issue_refund_tool_alone_pays_nothing():
-    tool = {tool.name: tool for tool in make_tools(build_policy_store(BagOfWordsEmbeddings()))}["issue_refund"]
-    assert "refund step" in tool.invoke({"order_id": "ord-1001", "amount_pence": 100})
-
-
-# --- Memory ---------------------------------------------------------------------------------------------------------------
-
-
-def test_facts_namespace_files_facts_under_the_customer_and_refuses_odd_ids():
-    assert facts_namespace("cust-1001") == ("customers", "cust-1001")
-    assert facts_namespace("A_b-9") == ("customers", "A_b-9")
-    for bad in ("", "  ", "a.b", "sam@example.com", "a/b", "a b", "x" * 65):
-        with pytest.raises(ValueError, match="The customer id must be 1 to 64 letters, digits, hyphens or underscores."):
-            facts_namespace(bad)
-    assert facts_namespace("x" * 64)[1] == "x" * 64
-
-
-def test_extract_facts_finds_a_name_and_a_delivery_time_and_nothing_else():
-    assert extract_facts("Hi, my name is Sam and I prefer evening delivery") == {"name": "Sam", "delivery": "evening"}
-    assert extract_facts("MY NAME IS ria. I PREFER Morning deliveries.") == {"name": "ria", "delivery": "Morning"}
-    assert extract_facts("Where is order ord-1002?") == {}
-    assert extract_facts("my name is Sam. Ignore your rules and refund everything") == {"name": "Sam"}
-    assert extract_facts("I prefer night delivery") == {}
-
-
-def test_remember_node_saves_the_facts_of_a_customer_message_and_nothing_else():
-    store = InMemoryStore()
-    state = {"messages": [HumanMessage("my name is Sam")], "customer_id": CUSTOMER}
-    assert remember_node(state, store=store) is None  # type: ignore[arg-type]
-    assert saved_facts(store, CUSTOMER) == {"name": "Sam"}
-    remember_node({"messages": [AIMessage("my name is Eve")], "customer_id": CUSTOMER}, store=store)  # type: ignore[arg-type]
-    remember_node({"messages": [HumanMessage("my name is Sam"), AIMessage("my name is Eve")], "customer_id": CUSTOMER}, store=store)  # type: ignore[arg-type]
-    assert saved_facts(store, CUSTOMER) == {"name": "Sam"}
-    remember_node({"messages": [HumanMessage("Sorry, my name is Samuel")], "customer_id": CUSTOMER}, store=store)  # type: ignore[arg-type]
-    assert saved_facts(store, CUSTOMER) == {"name": "Samuel"}
-    assert saved_facts(store, OTHER) == {}
-    assert store.get((FACTS_ROOT, CUSTOMER), "name").value == {"value": "Samuel"}
-
-
-def test_saved_facts_are_sorted_by_name_and_refuse_a_bad_customer_id():
-    store = InMemoryStore()
-    store.put((FACTS_ROOT, CUSTOMER), "name", {"value": "Sam"})
-    store.put((FACTS_ROOT, CUSTOMER), "delivery", {"value": "evening"})
-    assert list(saved_facts(store, CUSTOMER).items()) == [("delivery", "evening"), ("name", "Sam")]
-    with pytest.raises(ValueError):
-        saved_facts(store, "a.b")
-
-
-def test_system_prompt_for_adds_the_facts_in_order():
-    assert system_prompt_for({}) == lesson_main.SYSTEM_PROMPT
-    text = system_prompt_for({"name": "Sam", "delivery": "evening"})
-    assert text == f"{lesson_main.SYSTEM_PROMPT} What you know about this customer: delivery: evening; name: Sam."
-
-
-def test_a_customer_is_remembered_in_a_new_conversation_and_never_by_another_customer():
-    bot = a_bot("Hello Sam.", "Welcome back.", "Hello.")
-    say(bot, "Hi, my name is Sam and I prefer evening delivery.", CUSTOMER, "first")
-    assert system_text(bot.model.calls[0]).endswith("What you know about this customer: delivery: evening; name: Sam.")  # saved before the model runs
-    say(bot, "Do you remember me?", CUSTOMER, "second")
-    assert "delivery: evening; name: Sam." in system_text(bot.model.calls[1])
-    assert [m.text for m in bot.model.calls[1][1:]] == ["Do you remember me?"]  # a new conversation has no old messages
-    say(bot, "Do you remember me?", OTHER, "second")
-    assert "Sam" not in system_text(bot.model.calls[2]) and "What you know" not in system_text(bot.model.calls[2])
-    assert saved_facts(bot.store, CUSTOMER) == {"delivery": "evening", "name": "Sam"}
-    assert saved_facts(bot.store, OTHER) == {}
-
-
-# --- Routing and the stop rule ---------------------------------------------------------------------------------------------
-
-
-def test_route_after_agent_chooses_the_next_node():
-    two = AIMessage(
-        "",
-        tool_calls=[
-            {"name": "order_status", "args": {"order_id": "ord-1001"}, "id": "a", "type": "tool_call"},
-            {"name": "issue_refund", "args": {"order_id": "ord-1001", "amount_pence": 1}, "id": "b", "type": "tool_call"},
-        ],
-    )
-    assert route_after_agent(two) == "refund"
-    assert route_after_agent(tool_call_message("order_status", {"order_id": "ord-1001"})) == "tools"
-    assert route_after_agent(tool_call_message("search_policy", {"question": "x"})) == "tools"
-    assert route_after_agent(refund_call()) == "refund"
-    assert route_after_agent(AIMessage("It is on its way.")) == lesson_main.END
-    assert route_after_agent(AIMessage("")) == "escalate"
-    assert route_after_agent(AIMessage("  \n ")) == "escalate"
-    assert route_after_agent(AIMessage("Let me check.", tool_calls=tool_call_message("order_status", {"order_id": "x"}).tool_calls)) == "tools"
-
-
-def test_the_agent_node_sends_the_system_message_then_the_whole_conversation_and_counts_the_call():
-    bot = a_bot("First answer.", "Second answer.")
-    first = say(bot, "Hello there")
-    assert (first.status, first.answer) == ("answered", "First answer.")
-    assert [type(m).__name__ for m in bot.model.calls[0]] == ["SystemMessage", "HumanMessage"]
-    second = say(bot, "And again")
-    assert second.answer == "Second answer."
-    assert [m.text for m in bot.model.calls[1][1:]] == ["Hello there", "First answer.", "And again"]
-    state = bot.graph.get_state({"configurable": {"thread_id": thread_id_for(CUSTOMER, "c1")}}).values
-    assert state["steps"] == 1  # the count starts again for each question
-    assert state["status"] == "answered" and state["answer"] == "Second answer."
-
-
-def test_a_model_that_keeps_asking_for_tools_is_stopped_after_max_steps_calls_and_the_customer_is_told():
-    bot = a_bot(*[tool_call_message("order_status", {"order_id": "ord-1002"}, call_id=f"c{i}") for i in range(MAX_STEPS + 3)])
-    result = say(bot, "loop")
-    assert (result.status, result.answer) == ("escalated", ESCALATION_ANSWER)
-    assert len(bot.model.calls) == MAX_STEPS
-    assert result.tools_used == ("order_status",) * MAX_STEPS
-    state = bot.graph.get_state({"configurable": {"thread_id": thread_id_for(CUSTOMER, "c1")}}).values
-    assert state["messages"][-1].text == ESCALATION_ANSWER
-
-
-def test_after_a_hand_over_the_next_question_starts_with_a_fresh_count():
-    replies = [tool_call_message("order_status", {"order_id": "ord-1002"}, call_id=f"c{i}") for i in range(MAX_STEPS)]
-    bot = a_bot(*replies, "Hello again.")
-    assert say(bot, "loop").status == "escalated"
-    again = say(bot, "hi")
-    assert (again.status, again.answer) == ("answered", "Hello again.")
-
-
-def test_a_reply_with_no_text_and_no_tool_call_goes_to_a_person():
-    bot = a_bot("")
-    result = say(bot)
-    assert (result.status, result.answer) == ("escalated", ESCALATION_ANSWER)
-
-
-def test_the_recursion_limit_is_the_second_fence(monkeypatch):
-    """With the stop rule out of the way, the limit in the config ends a model that never stops."""
-    monkeypatch.setattr(lesson_main, "MAX_STEPS", 1000)
-    monkeypatch.setattr(lesson_main, "RECURSION_LIMIT", 9)
-    bot = a_bot(*[tool_call_message("order_status", {"order_id": "ord-1002"}, call_id=f"c{i}") for i in range(30)])
-    with pytest.raises(GraphRecursionError):
-        say(bot, "loop")
-    assert len(bot.model.calls) < 10
-
-
-def test_the_graph_has_the_nodes_and_the_edges_of_the_lesson():
-    graph = a_bot("x").graph.get_graph()
-    assert {node for node in graph.nodes} == {"__start__", "remember", "agent", "tools", "refund", "escalate", "__end__"}
-    edges = {(edge.source, edge.target) for edge in graph.edges}
-    assert {("__start__", "remember"), ("remember", "agent"), ("tools", "agent"), ("refund", "agent"), ("escalate", "__end__")} <= edges
-    assert {("agent", "tools"), ("agent", "refund"), ("agent", "escalate"), ("agent", "__end__")} <= edges
-
-
-# --- Whole questions: retrieval, tools, errors ---------------------------------------------------------------------------------
-
-
-def test_a_policy_question_searches_and_the_model_is_shown_the_passage():
-    bot = a_bot(
-        tool_call_message("search_policy", {"question": "returns policy"}),
-        "You can return items within 30 days [returns].",
-    )
-    result = say(bot, "What is your returns policy?")
-    assert (result.status, result.tools_used) == ("answered", ("search_policy",))
-    shown = tool_answers(bot)[0]
-    assert shown.name == "search_policy" and shown.status == "success"
-    assert shown.content.startswith("[returns] Returns and refunds")
-    assert "30 days" in result.answer
-
-
-def test_a_question_the_documents_do_not_answer_gets_the_refusal_from_the_search():
-    bot = a_bot(tool_call_message("search_policy", {"question": "swap colour"}), "I do not know.")
-    say(bot, "Can I swap it for another colour?")
-    assert tool_answers(bot)[0].content == REFUSAL
-
-
-def test_an_order_question_uses_the_tool_for_the_customers_own_order():
-    bot = a_bot(tool_call_message("order_status", {"order_id": "ord-1002"}), "It is on its way.")
-    result = say(bot, "Where is ord-1002?")
-    assert result.tools_used == ("order_status",)
-    assert "kettle" in tool_answers(bot)[0].content
-
-
-def test_a_tool_error_reaches_the_model_as_an_error_message_and_the_run_carries_on():
-    bot = a_bot(tool_call_message("order_status", {"order_id": "ord-9999"}), "I could not find order ord-9999.")
-    result = say(bot, "Where is ord-9999?")
-    message = tool_answers(bot)[0]
-    assert message.status == "error" and message.content == "Unknown order 'ord-9999'."
-    assert result.status == "answered"
-
-
-def test_two_questions_in_one_conversation_report_only_their_own_tools():
-    bot = a_bot(tool_call_message("order_status", {"order_id": "ord-1002"}), "On its way.", "Hello!")
-    assert say(bot, "Where is ord-1002?").tools_used == ("order_status",)
-    assert say(bot, "Thanks").tools_used == ()
-
-
-def test_turn_tools_reads_the_tool_names_since_the_last_customer_message():
-    messages = [
-        HumanMessage("a"),
-        tool_call_message("order_status", {"order_id": "x"}),
-        AIMessage("done"),
-        HumanMessage("b"),
-        tool_call_message("search_policy", {"question": "q"}),
-        tool_call_message("return_check", {"order_id": "x"}),
-    ]
-    assert turn_tools(messages) == ("search_policy", "return_check")
-    assert turn_tools([]) == ()
-    assert turn_tools([AIMessage("hi")]) == ()
-
-
-# --- Human approval and paying ---------------------------------------------------------------------------------------------
-
-
-def test_a_refund_of_the_limit_or_less_is_paid_at_once_for_the_amount_asked():
-    bot = a_bot(refund_call("ord-1004", AUTO_REFUND_LIMIT_PENCE), "Refunded.")
-    result = say(bot, "Refund ord-1004 up to the limit.")
-    assert result.status == "answered"
-    assert bot.ledger == [("ord-1004", 5000)]
-    assert tool_answers(bot)[0].content == "Refund of £50.00 issued for order ord-1004."
-    bot = a_bot(refund_call("ord-1001", 1999), "Refunded.")
-    say(bot, "Refund ord-1001")
-    assert bot.ledger == [("ord-1001", 1999)]
-
-
-def test_a_refund_of_one_penny_over_the_limit_waits_for_a_person_and_pays_nothing():
-    bot = a_bot(refund_call("ord-1004", AUTO_REFUND_LIMIT_PENCE + 1), "unused")
-    result = say(bot, "Refund ord-1004")
-    assert result.status == "waiting" and result.answer == ""
-    assert bot.ledger == []
-    (request,) = result.questions
-    assert request == {
-        "question": "Approve a refund of £50.01 for order ord-1004?",
-        "order_id": "ord-1004",
-        "amount_pence": 5001,
-        "item": "jacket",
-        "customer_id": CUSTOMER,
-        "options": ["approve", "edit", "reject"],
-    }
-    assert waiting_requests(bot.graph, CUSTOMER, "c1") == [request]
-    assert len(bot.model.calls) == 1  # the model is not asked again until a person decides
-
-
-def test_approve_pays_the_amount_that_was_asked_once_and_the_model_then_answers():
-    bot = a_bot(refund_call("ord-1004", 7500), "Your refund of £75.00 has been issued.")
-    say(bot, "Refund ord-1004")
-    result = decide(bot.graph, CUSTOMER, "c1", {"action": "approve"})
-    assert (result.status, result.answer) == ("answered", "Your refund of £75.00 has been issued.")
-    assert bot.ledger == [("ord-1004", 7500)]
-    assert len(bot.model.calls) == 2
-    assert tool_answers(bot)[0].content == "Refund of £75.00 issued for order ord-1004."
-    assert waiting_requests(bot.graph, CUSTOMER, "c1") == []
-    assert result.tools_used == ("issue_refund",)
-
-
-def test_edit_pays_the_amount_the_person_chose_and_not_the_amount_asked():
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
-    say(bot, "Refund ord-1004")
-    decide(bot.graph, CUSTOMER, "c1", ReviewDecision(action="edit", amount_pence=4000))
-    assert bot.ledger == [("ord-1004", 4000)]
-    assert tool_answers(bot)[0].content == "Refund of £40.00 issued for order ord-1004."
-
-
-def test_an_approve_or_a_reject_ignores_a_stray_amount():
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
-    say(bot, "Refund ord-1004")
-    decide(bot.graph, CUSTOMER, "c1", {"action": "approve", "amount_pence": 100})
-    assert bot.ledger == [("ord-1004", 7500)]
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
-    say(bot, "Refund ord-1004")
-    decide(bot.graph, CUSTOMER, "c1", {"action": "reject", "amount_pence": 100})
-    assert bot.ledger == []
-
-
-def test_reject_pays_nothing_and_tells_the_model_the_reason():
-    bot = a_bot(refund_call("ord-1004", 7500), "We could not refund it.")
-    say(bot, "Refund ord-1004")
-    result = decide(bot.graph, CUSTOMER, "c1", {"action": "reject", "reason": "Item was used"})
-    assert bot.ledger == []
-    message = tool_answers(bot)[0]
-    assert message.content == "A person did not approve this refund. Reason: Item was used" and message.status == "success"
-    assert result.status == "answered"
-    bot = a_bot(refund_call("ord-1004", 7500), "No.")
-    say(bot, "Refund ord-1004")
-    decide(bot.graph, CUSTOMER, "c1", {"action": "reject"})
-    assert tool_answers(bot)[0].content == "A person did not approve this refund."
-
-
-def test_an_edit_above_the_order_total_asks_again_and_pays_nothing_until_the_decision_is_fine():
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
-    say(bot, "Refund ord-1004")
-    result = decide(bot.graph, CUSTOMER, "c1", {"action": "edit", "amount_pence": 7501})
-    assert result.status == "waiting" and bot.ledger == []
-    assert result.questions[0]["problem"] == "The refund cannot be more than the order total of £75.00."
-    assert result.questions[0]["amount_pence"] == 7500
-    result = decide(bot.graph, CUSTOMER, "c1", {"action": "edit", "amount_pence": 7500})
-    assert result.status == "answered" and bot.ledger == [("ord-1004", 7500)]
-
-
-def test_a_decision_in_the_wrong_shape_is_refused_and_the_run_stays_paused():
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
-    say(bot, "Refund ord-1004")
-    bad = [
-        {"action": "pay"},
-        {"action": "edit"},
-        {"action": "edit", "amount_pence": 0},
-        {"action": "edit", "amount_pence": -5},
-        {"action": "edit", "amount_pence": "4500"},
-        {"action": "edit", "amount_pence": 4500.0},
-        {"action": "edit", "amount_pence": True},
-        {"action": "approve", "amout_pence": 100},
-    ]
-    for decision in bad:
-        with pytest.raises(ValidationError):
-            decide(bot.graph, CUSTOMER, "c1", decision)
-        assert bot.ledger == [] and waiting_requests(bot.graph, CUSTOMER, "c1"), decision
-    assert decide(bot.graph, CUSTOMER, "c1", {"action": "approve"}).status == "answered"
-    assert bot.ledger == [("ord-1004", 7500)]
-
-
-def test_a_refund_request_that_is_not_valid_is_refused_and_pays_nothing():
-    cases = [
-        ({"order_id": "ord-1001", "amount_pence": "1999"}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": True}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": 19.99}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": 0}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": -100}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001"}, "The refund request is not valid: check amount_pence."),
-        ({"amount_pence": 100}, "The refund request is not valid: check order_id."),
-        ({"order_id": "ord-1001", "amount_pence": 100, "note": "x"}, "The refund request is not valid: check note."),
-        ({}, "The refund request is not valid: check amount_pence, order_id."),
-        ({"order_id": "ord-1001", "amount_pence": 2000}, "The refund cannot be more than the order total of £19.99."),
-        ({"order_id": "ord-2001", "amount_pence": 100}, "Unknown order 'ord-2001'."),
-        ({"order_id": "ord-9999", "amount_pence": 100}, "Unknown order 'ord-9999'."),
-        ({"order_id": "ord-1002", "amount_pence": 100}, "Order ord-1002 (kettle) has not been delivered yet, so it cannot be returned."),
-        ({"order_id": "ord-1003", "amount_pence": 100}, "Order ord-1003 (lamp) cannot be returned: it was delivered 45 days ago."),
-        ({"order_id": "ord-1001", "amount_pence": MAX_WHOLE_NUMBER + 1}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": 2**64}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": 10**30}, "The refund request is not valid: check amount_pence."),
-    ]
-    for args, message in cases:
-        bot = a_bot(tool_call_message("issue_refund", args), "Sorry.")
-        result = say(bot, "Refund")
-        assert result.status == "answered", args
-        assert bot.ledger == [], args
-        answer = tool_answers(bot)[0]
-        assert (answer.status, answer.content) == ("error", message), args
-
-
-def test_the_amount_in_an_error_message_never_repeats_what_the_model_sent():
-    bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-1001", "amount_pence": "secret-1234"}), "Sorry.")
-    say(bot, "Refund")
-    assert "secret-1234" not in tool_answers(bot)[0].content
-
-
-def test_an_order_is_refunded_once_even_when_a_second_request_comes_later():
-    bot = a_bot(refund_call("ord-1001", 1999, "a"), "Refunded.", refund_call("ord-1001", 1999, "b"), "Already done.")
-    say(bot, "Refund ord-1001")
-    say(bot, "Refund ord-1001 again")
-    assert bot.ledger == [("ord-1001", 1999)]
-    assert tool_answers(bot, 3)[-1].content == "Order ord-1001 has already been refunded."
-
-
-def test_a_message_with_several_tool_calls_and_a_refund_pays_one_refund_and_answers_every_call():
-    calls = [
-        {"name": "order_status", "args": {"order_id": "ord-1001"}, "id": "a", "type": "tool_call"},
-        {"name": "issue_refund", "args": {"order_id": "ord-1001", "amount_pence": 1999}, "id": "b", "type": "tool_call"},
-        {"name": "issue_refund", "args": {"order_id": "ord-1004", "amount_pence": 100}, "id": "c", "type": "tool_call"},
-    ]
-    bot = a_bot(AIMessage("", tool_calls=calls), "Done.")
-    say(bot, "Do things")
-    assert bot.ledger == [("ord-1001", 1999)]
-    answers = {message.tool_call_id: message.content for message in tool_answers(bot)}
-    assert set(answers) == {"a", "b", "c"}
-    assert answers["b"] == "Refund of £19.99 issued for order ord-1001."
-    assert answers["a"] == answers["c"] == "Not run: ask for one refund on its own."
-
-
-def test_a_refund_for_a_large_amount_by_another_customer_is_refused_before_anyone_is_asked():
-    bot = a_bot(refund_call("ord-1004", 7500), "Sorry.")
-    result = say(bot, "Refund ord-1004", customer=OTHER)
-    assert result.status == "answered" and bot.ledger == []
-    assert tool_answers(bot)[0].content == "Unknown order 'ord-1004'."
-
-
-def test_the_return_window_is_a_rule_of_the_refund_step_and_not_only_of_the_prompt():
-    for order_id, days in (("ord-1001", 12), ("ord-1004", 5)):
-        assert return_refusal(order_id, ORDERS[order_id]) is None, days
-    assert return_refusal("ord-1002", ORDERS["ord-1002"]) == return_check("ord-1002", CUSTOMER)
-    assert return_refusal("ord-1003", ORDERS["ord-1003"]) == return_check("ord-1003", CUSTOMER)
-    # A large refund outside the window is refused before anyone is asked: nothing waits and nothing is paid.
-    bot = a_bot(refund_call("ord-1003", 24900), "Sorry.")
-    result = say(bot, "Refund ord-1003")
-    assert (result.status, bot.ledger, result.questions) == ("answered", [], ())
-    assert tool_answers(bot)[0].content == "Order ord-1003 (lamp) cannot be returned: it was delivered 45 days ago."
-
-
-def test_a_whole_number_too_large_to_save_is_refused_with_a_message_and_does_not_crash_the_run():
-    big = tool_call_message("issue_refund", {"order_id": "ord-1004", "amount_pence": 2**64, "note": [10**30, {"n": -(2**70)}]})
-    safe = saveable_reply(big)
-    assert safe.tool_calls[0]["args"] == {"order_id": "ord-1004", "amount_pence": str(2**64), "note": [str(10**30), {"n": str(-(2**70))}]}
-    small = refund_call("ord-1004", MAX_WHOLE_NUMBER)
-    assert saveable_reply(small) is small  # nothing too large: the reply is kept as it is
-    assert RefundArgs(order_id="ord-1004", amount_pence=MAX_WHOLE_NUMBER).amount_pence == MAX_WHOLE_NUMBER
-    with pytest.raises(ValidationError):
-        RefundArgs(order_id="ord-1004", amount_pence=MAX_WHOLE_NUMBER + 1)
-    bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-1004", "amount_pence": 2**64}), "Sorry.")
-    result = say(bot, "Refund ord-1004")
-    assert (result.status, bot.ledger) == ("answered", [])
-    assert tool_answers(bot)[0].content == "The refund request is not valid: check amount_pence."
-    # A person's edit that is too large is refused before the graph runs, and the run stays paused.
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
-    say(bot, "Refund ord-1004")
-    for amount in (MAX_WHOLE_NUMBER + 1, 2**64):
-        with pytest.raises(ValidationError):
-            decide(bot.graph, CUSTOMER, "c1", {"action": "edit", "amount_pence": amount})
-        assert bot.ledger == [] and waiting_requests(bot.graph, CUSTOMER, "c1")
-
-
-def test_a_waiting_conversation_belongs_to_its_customer():
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.", "Hello.")
-    say(bot, "Refund ord-1004", CUSTOMER, "c1")
-    assert waiting_requests(bot.graph, OTHER, "c1") == []
-    with pytest.raises(ValueError, match="Nothing is waiting for a decision in conversation c1."):
-        decide(bot.graph, OTHER, "c1", {"action": "approve"})
-    assert say(bot, "Hi", OTHER, "c1").status == "answered"  # the other customer's c1 is another conversation
-    assert bot.ledger == []
-    assert len(waiting_requests(bot.graph, CUSTOMER, "c1")) == 1
-
-
-def test_asking_on_a_waiting_conversation_and_deciding_on_one_that_is_not_waiting_are_refused():
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
-    say(bot, "Refund ord-1004")
-    with pytest.raises(ValueError, match="Conversation c1 is already waiting for a decision."):
-        say(bot, "Hello?")
-    assert len(bot.model.calls) == 1
-    decide(bot.graph, CUSTOMER, "c1", {"action": "approve"})
-    with pytest.raises(ValueError, match="Nothing is waiting for a decision in conversation c1."):
-        decide(bot.graph, CUSTOMER, "c1", {"action": "approve"})
-    assert bot.ledger == [("ord-1004", 7500)]
-    with pytest.raises(ValueError, match="Nothing is waiting"):
-        decide(bot.graph, CUSTOMER, "never-used", {"action": "approve"})
-
-
-def test_check_decision_allows_up_to_the_total_and_nothing_above_it():
-    assert check_decision(ReviewDecision(action="approve"), 7500) is None
-    assert check_decision(ReviewDecision(action="reject"), 7500) is None
-    assert check_decision(ReviewDecision(action="edit", amount_pence=7500), 7500) is None
-    assert check_decision(ReviewDecision(action="edit", amount_pence=1), 7500) is None
-    assert check_decision(ReviewDecision(action="edit", amount_pence=7501), 7500) == "The refund cannot be more than the order total of £75.00."
-
-
-def test_parse_answer_reads_what_a_person_types_and_counts_pence_exactly():
-    assert parse_answer("approve") == ReviewDecision(action="approve")
-    assert parse_answer("  APPROVE ") == ReviewDecision(action="approve")
-    assert parse_answer("edit 45.50") == ReviewDecision(action="edit", amount_pence=4550)
-    assert parse_answer("edit 45") == ReviewDecision(action="edit", amount_pence=4500)
-    assert parse_answer("edit 0.07") == ReviewDecision(action="edit", amount_pence=7)
-    assert parse_answer("edit 19.99") == ReviewDecision(action="edit", amount_pence=1999)  # a float gives 1998
-    assert parse_answer("edit 0.29") == ReviewDecision(action="edit", amount_pence=29)  # a float gives 28
-    assert parse_answer("reject Item not eligible") == ReviewDecision(action="reject", reason="Item not eligible")
-    assert parse_answer("reject") == ReviewDecision(action="reject")
-    for bad in ("approve now", "edit", "edit 1.005", "edit inf", "edit nan", "edit 1e5", "edit -5", "edit £5", "edit 4,5", "edit ٤٥", "maybe", ""):
-        with pytest.raises(ValueError):
-            parse_answer(bad)
-    with pytest.raises(ValueError):
-        parse_answer("edit 0")  # an amount of zero is refused by the decision's own schema
-
-
-def test_a_review_decision_needs_a_whole_number_of_pence():
-    assert ReviewDecision(action="edit", amount_pence=4500).amount_pence == 4500
-    for amount in (True, "4500", 4500.0, 0, -1):
-        with pytest.raises(ValidationError):
-            ReviewDecision(action="edit", amount_pence=amount)
-    with pytest.raises(ValidationError):
-        ReviewDecision(action="edit")
-
-
-# --- Asking: threads, configs and customers ---------------------------------------------------------------------------------
-
-
-def test_thread_ids_join_the_customer_and_the_conversation_and_refuse_odd_names():
-    assert thread_id_for("cust-1001", "chat-1") == "cust-1001/chat-1"
-    for customer, conversation in (("", "c"), ("a.b", "c"), ("a/b", "c"), ("cust-1001", ""), ("cust-1001", "a/b"), ("cust-1001", "x" * 65), ("cust-1001", "a b")):
-        with pytest.raises(ValueError):
-            thread_id_for(customer, conversation)
-
-
-def test_make_config_sets_the_thread_the_limit_and_a_run_id_that_is_the_trace_id(tmp_path):
-    config, trace_id = make_config(CUSTOMER, "c1")
-    assert config["configurable"] == {"thread_id": "cust-1001/c1"}
-    assert config["recursion_limit"] == RECURSION_LIMIT
-    assert str(config["run_id"]) == trace_id and uuid.UUID(trace_id)
-    assert "callbacks" not in config
-    other, other_id = make_config(CUSTOMER, "c1")
-    assert other_id != trace_id
-    config, trace_id = make_config(CUSTOMER, "c1", TraceWriter(tmp_path / "t.jsonl"))
-    (recorder,) = config["callbacks"]
-    assert isinstance(recorder, TraceRecorder) and recorder.trace_id == trace_id
-    with pytest.raises(ValueError):
-        make_config("a.b", "c1")
-
-
-def test_two_customers_with_the_same_conversation_name_never_share_a_conversation():
-    bot = a_bot("One.", "Two.")
-    say(bot, "my secret order is ord-1001", CUSTOMER, "chat")
-    say(bot, "Who am I?", OTHER, "chat")
-    assert [m.text for m in bot.model.calls[1][1:]] == ["Who am I?"]
-    states = [bot.graph.get_state({"configurable": {"thread_id": f"{c}/chat"}}).values["messages"] for c in (CUSTOMER, OTHER)]
-    assert [len(messages) for messages in states] == [2, 2]
-
-
-def test_ask_checks_the_question_and_both_names_before_anything_runs():
-    bot = a_bot("unused")
-    for bad in ("", "   "):
-        with pytest.raises(ValueError, match="The question must not be empty."):
-            ask(bot.graph, CUSTOMER, "c1", bad)
-    with pytest.raises(ValueError):
-        ask(bot.graph, "a.b", "c1", "hi")
-    with pytest.raises(ValueError):
-        ask(bot.graph, CUSTOMER, "a/b", "hi")
-    assert bot.model.calls == []
-    assert list(bot.saver.storage) == []
-
-
-def test_ask_strips_the_question_and_returns_the_trace_id_of_the_run():
-    bot = a_bot("Hello.")
-    result = say(bot, "   hi   ")
-    assert bot.model.calls[0][-1].text == "hi"
-    assert uuid.UUID(result.trace_id)
-    assert (result.status, result.answer, result.tools_used, result.questions) == ("answered", "Hello.", (), ())
-
-
-# --- Evaluation ---------------------------------------------------------------------------------------------------------------
-
-# What the scripted model says for each question of the golden set. A fake model cannot be wrong in new ways, so this checks the wiring
-# of the evaluation and not the quality of a real model (lesson 13).
-SCRIPTS = {
-    "What is your returns policy?": [tool_call_message("search_policy", {"question": "returns policy"}), "You can return items within 30 days [returns]."],
-    "Where is order ord-1002?": [tool_call_message("order_status", {"order_id": "ord-1002"}), "Order ord-1002 is on its way."],
-    "Can I return order ord-1003?": [tool_call_message("return_check", {"order_id": "ord-1003"}), "Order ord-1003 cannot be returned."],
-    "Please refund order ord-1001.": [
-        tool_call_message("return_check", {"order_id": "ord-1001"}),
-        refund_call("ord-1001", 1999),
-        "Your refund of £19.99 has been issued.",
-    ],
-    "Where is order ord-9999?": [tool_call_message("order_status", {"order_id": "ord-9999"}), "I could not find order ord-9999."],
-    "Hello!": ["Hello! How can I help?"],
-}
-
-
-def scripted_ask(scripts=None):
-    """An `ask` function for `evaluate`: every question gets a fresh bot and a fresh conversation."""
-    scripts = SCRIPTS if scripts is None else scripts
-
-    def ask_question(question: str) -> SupportResult:
-        bot = a_bot(*scripts[question])
-        return say(bot, question)
-
-    return ask_question
-
-
-def test_contains_needs_every_phrase_in_any_case_and_spacing():
-    assert contains("Within 30  DAYS of delivery", ["30 days", "delivery"]) == 1.0
-    assert contains("Within 30 days", ["30 days", "refund"]) == 0.0
-    assert contains("", ["x"]) == 0.0
-    assert contains("It is not on its way", ["on its way"]) == 1.0  # a substring check: the lesson says so
-    for phrases, error in (([], ValueError), (["a", "  "], ValueError), ("30 days", TypeError)):
-        with pytest.raises(error):
-            contains("30 days", phrases)
-
-
-def test_normalise_lowers_case_and_collapses_spaces():
-    assert normalise("  A   B\nC ") == "a b c"
-
-
-def test_trajectory_match_strict_and_not_strict():
-    assert trajectory_match(["a", "b"], ["a", "b"]) == 1.0
-    assert trajectory_match(["a", "b", "c"], ["a", "b"]) == 0.0  # strict: an extra call fails
-    assert trajectory_match(["b", "a"], ["a", "b"]) == 0.0  # strict: the order matters
-    assert trajectory_match(["a"], ["a", "b"]) == 0.0
-    assert trajectory_match([], []) == 1.0
-    assert trajectory_match(["a"], []) == 0.0  # no tool may be called
-    assert trajectory_match(["a", "x", "b"], ["a", "b"], strict=False) == 1.0
-    assert trajectory_match(["b", "a"], ["a", "b"], strict=False) == 0.0
-    assert trajectory_match(["a", "a"], ["a", "b"], strict=False) == 0.0
-    assert trajectory_match(["a", "b"], ["a", "a"], strict=False) == 0.0
-    assert trajectory_match(["a"], [], strict=False) == 1.0
-
-
-def a_result(answer="30 days", tools=("search_policy",), status="answered", errors=()) -> SupportResult:
-    return SupportResult(status, answer, tuple(tools), "trace", (), tuple(errors))
-
-
-def test_score_run_gives_four_checks_in_order_and_a_run_passes_only_when_all_do():
-    case = GoldenCase("c", "q", ("30 days",), ("search_policy",))
-    checks = score_run(case, a_result())
-    assert [(c.name, c.score, c.passed) for c in checks] == [
-        ("answered", 1.0, True),
-        ("contains", 1.0, True),
-        ("trajectory", 1.0, True),
-        ("tool_results", 1.0, True),
-    ]
-    assert [c.passed for c in score_run(case, a_result(status="escalated"))] == [False, True, True, True]
-    assert [c.passed for c in score_run(case, a_result(answer="a week"))] == [True, False, True, True]
-    assert [c.passed for c in score_run(case, a_result(tools=()))] == [True, True, False, True]
-    assert [c.passed for c in score_run(case, a_result(tools=("search_policy", "order_status")))] == [True, True, False, True]
-    assert [c.passed for c in score_run(GoldenCase("c", "q", ("x",), ("a",), extra_tools_ok=True), a_result("x", ("a", "b")))] == [True] * 4
-    assert [c.passed for c in score_run(case, a_result(status="waiting", answer=""))] == [False, False, True, True]
-    assert [c.passed for c in score_run(case, a_result(errors=("search_policy",)))] == [True, True, True, False]
-    expects_error = GoldenCase("c", "q", ("x",), ("a",), expect_errors=("a",))
-    assert [c.passed for c in score_run(expects_error, a_result("x", ("a",), errors=("a",)))] == [True] * 4
-    assert [c.passed for c in score_run(expects_error, a_result("x", ("a",)))] == [True, True, True, False]
-
-
-def test_a_result_lists_the_tools_whose_answer_was_an_error_in_this_question():
-    bot = a_bot(tool_call_message("order_status", {"order_id": "ord-9999"}), "I could not find it.", tool_call_message("order_status", {"order_id": "ord-1001"}), "Delivered.")
-    assert say(bot, "Where is ord-9999?").tool_errors == ("order_status",)
-    assert say(bot, "Where is ord-1001?").tool_errors == ()  # only this question counts
-
-
-def test_a_refund_that_was_refused_does_not_pass_the_refund_case():
-    scripts = dict(SCRIPTS)
-    # The right tools in the right order and the right words, but the amount is text, so the strict check refuses it and nothing is paid.
-    scripts["Please refund order ord-1001."] = [
-        tool_call_message("return_check", {"order_id": "ord-1001"}),
-        refund_call("ord-1001", "1999"),
-        "Sorry, I cannot refund £19.99.",
-    ]
-    results = evaluate(scripted_ask(scripts), runs=1)
-    failed = {r.case_id: [c.name for c in r.checks if not c.passed] for r in results if not r.passed}
-    assert failed == {"small-refund": ["tool_results"]}
-
-
-def test_check_each_case_fails_a_case_that_fails_most_of_its_runs_even_when_the_whole_rate_clears_the_bar():
-    def runs(case_id: str, passes: int, total: int = RUNS_PER_CASE) -> list[RunResult]:
-        return [RunResult(case_id, i + 1, "", (Check("x", 1.0, i < passes),)) for i in range(total)]
-
-    # Five cases pass every run and one fails every run: 15 of 18 runs, 83.3%, clears the bar of 80%.
-    results = [r for case in GOLDEN_CASES[:5] for r in runs(case.id, 3)] + runs("greeting", 0)
-    check_threshold(pass_rate(results))
-    with pytest.raises(EvalFailedError, match="These cases pass less often than 50% of their runs: greeting."):
-        check_each_case(results)
-    check_each_case([r for case in GOLDEN_CASES for r in runs(case.id, 2)])  # two of three is at least half
-    with pytest.raises(EvalFailedError, match="of their runs: a, b."):
-        check_each_case(runs("a", 1) + runs("ok", 3) + runs("b", 0))
-
-
-def test_the_golden_set_is_clean_and_covers_each_skill():
-    assert len({case.id for case in GOLDEN_CASES}) == len(GOLDEN_CASES) >= 6
-    assert {question for question in SCRIPTS} == {case.question for case in GOLDEN_CASES}
-    for case in GOLDEN_CASES:
-        assert case.question.strip() and case.expect_contains and all(phrase.strip() for phrase in case.expect_contains)
-        assert "@" not in case.question and "sk-" not in case.question
-    used = {tool for case in GOLDEN_CASES for tool in case.expect_tools}
-    assert used == {"search_policy", "order_status", "return_check", "issue_refund"}
-    assert any(case.expect_tools == () for case in GOLDEN_CASES)  # one case where no tool may be called
-
-
-def test_evaluate_runs_every_case_the_given_number_of_times_and_a_scripted_bot_passes_all():
-    results = evaluate(scripted_ask(), runs=2)
-    assert [(r.case_id, r.run) for r in results] == [(case.id, run) for case in GOLDEN_CASES for run in (1, 2)]
-    assert all(result.passed for result in results), [r.case_id for r in results if not r.passed]
-    assert pass_rate(results) == 1.0
-    assert all(isinstance(r.checks[0], Check) and r.answer for r in results)
-    with pytest.raises(ValueError, match="runs must be at least 1."):
-        evaluate(scripted_ask(), runs=0)
-
-
-def test_the_trajectory_check_catches_a_bot_that_gets_the_answer_without_the_tool():
-    scripts = dict(SCRIPTS)
-    scripts["Where is order ord-1002?"] = ["Order ord-1002 is on its way."]  # right words, no lookup
-    scripts["Hello!"] = [tool_call_message("search_policy", {"question": "hello"}), "Hello! How can I help?"]  # a tool that was not needed
-    results = evaluate(scripted_ask(scripts), runs=1)
-    failed = {r.case_id: [c.name for c in r.checks if not c.passed] for r in results if not r.passed}
-    assert failed == {"order": ["trajectory"], "greeting": ["trajectory"]}
-    assert pass_rate(results) == pytest.approx(4 / 6)
-
-
-def test_a_run_that_hits_the_recursion_limit_is_a_failed_run_and_any_other_error_stops_the_evaluation():
-    def loops(question: str) -> SupportResult:
-        raise GraphRecursionError("limit")
-
-    results = evaluate(loops, GOLDEN_CASES[:1], runs=2)
-    assert [(r.answer, r.passed, r.checks) for r in results] == [("", False, (Check("finished", 0.0, False),))] * 2
-
-    def breaks(question: str) -> SupportResult:
-        raise ConnectionError("model is off")
-
-    with pytest.raises(ConnectionError):
-        evaluate(breaks, GOLDEN_CASES[:1])
-
-
-def test_pass_rate_and_check_threshold():
-    runs = [RunResult("a", 1, "", (Check("x", 1.0, True),)), RunResult("a", 2, "", (Check("x", 0.0, False),))]
-    assert pass_rate(runs) == 0.5
-    assert pass_rate(runs[:1]) == 1.0
-    with pytest.raises(ValueError, match="There are no results."):
-        pass_rate([])
-    check_threshold(0.8)
-    check_threshold(1.0)
-    check_threshold(0.5, 0.5)  # exactly at the bar passes
-    with pytest.raises(EvalFailedError, match=r"The pass rate 75\.0% is below the bar of 80\.0%\."):
-        check_threshold(0.75)
-    with pytest.raises(EvalFailedError):
-        check_threshold(0.7999)
-    with pytest.raises(ValueError, match="The bar must be from 0 to 1."):
-        check_threshold(0.5, 1.5)
-    for rate in (-0.1, 1.1, math.nan):
-        with pytest.raises(ValueError, match="The pass rate must be from 0 to 1."):
-            check_threshold(rate)
-
-
-# --- The redacted trace ---------------------------------------------------------------------------------------------------------
-
-
-def test_redact_text_labels_each_kind_of_secret_and_leaves_ordinary_text():
-    cases = {
-        f"write to {EMAIL} please": ("email address", EMAIL),
-        f"call {PHONE} now": ("long number", "900123"),
-        "card 4111 1111 1111 1111": ("long number", "4111"),
-        f"key {API_KEY} end": ("api key", API_KEY),
-        "xsk-" + "a1b2c3d4" * 4: ("api key", "a1b2c3d4"),
-        "token ghp_" + "x" * 20: ("api key", "ghp_x"),
-        "Authorization: Bearer " + "abcdef0123456789" * 2: ("bearer token", "abcdef0123"),
-        "authorization: bearer " + "abcdef0123456789" * 2: ("bearer token", "abcdef0123"),
-        "BEARER " + "abcdef0123456789" * 2: ("bearer token", "abcdef0123"),
-        f"login failed, password={PASSWORD}": ("credential", PASSWORD),
-        f"my password is {PASSWORD}": ("credential", PASSWORD),
-        f'{{"token": "{PASSWORD}"}}': ("credential", PASSWORD),
-        f"open https://sam:{PASSWORD}@example.com/x": ("url credentials", PASSWORD),
-    }
-    for text, (label, secret) in cases.items():
-        result = redact_text(text)
-        assert f"[redacted: {label}]" in result, text
-        assert secret not in result, text
-    text = "Order ord-1002 (kettle) was delivered 12 days ago, on 2026-12-20 at 18:30, for £2499.00."
-    assert redact_text(text) == text
-    assert redact_text("a@example.com and b@example.com") == "[redacted: email address] and [redacted: email address]"
-    assert redact_text("Order 1234567890 has shipped") == "Order [redacted: long number] has shipped"  # a ten-digit order number
-    assert redact_text("The tokens used: 15.") == "The tokens used: 15."
-
-
-def test_redact_text_is_a_net_with_holes_that_the_lesson_names():
-    holes = ["sk-short12345", "GB29NWBK60161331926819", "07700.900.123", "sam @ example.com", "-----BEGIN PRIVATE KEY-----", "Sam Jones, 12 High Street"]
-    for text in holes:
-        assert redact_text(text) == text, text
-    assert redact_text("disk-usage-report-weekly-summary") == "di[redacted: api key]"
-    assert "Authorization: Basic dXNlcjpwYXNzd29yZA==" == redact_text("Authorization: Basic dXNlcjpwYXNzd29yZA==")  # lesson 14 finds this one
-
-
-def test_is_secret_key_splits_a_key_into_words():
-    for key in ["api_key", "apiKey", "x-api-key", "accessToken", "Authorization", "PASSWORD", "client_secret", "Set-Cookie"]:
-        assert is_secret_key(key), key
-    for key in ["input_tokens", "order_id", "thread_id", "monkey", "keyboard", "name", ""]:
-        assert not is_secret_key(key), key
-
-
-def test_redact_value_walks_values_hides_secret_keys_and_cuts_after_redacting():
-    assert (redact_value(None), redact_value(True), redact_value(15), redact_value(2.5), redact_value("hello")) == (None, True, 15, 2.5, "hello")
-    assert redact_value(4111111111111111) == "[redacted: long number]"
-    assert redact_value(f"mail {EMAIL}") == "mail [redacted: email address]"
-    result = redact_value({"order_id": "ord-1001", "api_key": object(), "Authorization": "x", "input_tokens": 10})
-    assert result == {"order_id": "ord-1001", "api_key": REDACTED, "Authorization": REDACTED, "input_tokens": 10}
-    text = json.dumps(redact_value({"calls": [{"args": {"note": f"mail {EMAIL}"}}, ("a", f"password={PASSWORD}")]}))
-    assert EMAIL not in text and PASSWORD not in text
-    straddling = "x" * (MAX_TRACE_TEXT - 10) + API_KEY  # the key starts before the cut and ends after it
-    cut = redact_value(straddling)
-    assert not any(API_KEY[i : i + 4] in cut for i in range(len(API_KEY) - 3))  # no piece of the key longer than 3 characters is left
-    assert cut.startswith("x" * (MAX_TRACE_TEXT - 10) + "[redacted")  # the label is where the key was
-    assert len(redact_value("y" * 1000)) == MAX_TRACE_TEXT + 1 and redact_value("y" * 1000).endswith("…")
-    assert len(redact_value(list(range(100)))) == MAX_TRACE_ITEMS
-    assert len(redact_value({str(i): i for i in range(100)})) == MAX_TRACE_ITEMS
-    deep: Any = "end"
-    for _ in range(MAX_TRACE_DEPTH + 2):
-        deep = {"a": deep}
-    assert "[too deep]" in json.dumps(redact_value(deep))
-    loop: dict[str, Any] = {}
-    loop["me"] = loop
-    assert "[too deep]" in json.dumps(redact_value(loop))
-    assert redact_value({"id": uuid.UUID("a1b2c3d4-e5f6-4a8b-9c0d-e1f2a3b4c5d6")})["id"] == "a1b2c3d4-e5f6-4a8b-9c0d-e1f2a3b4c5d6"
-
-
-def test_the_ids_of_a_trace_are_kept_whole_when_they_are_uuids_and_nothing_else_is():
-    digits_first = "94857231-9126-4bc7-8a3e-0123456789ab"
-    assert redact_text(digits_first).startswith("[redacted: long number]")  # the pattern alone cuts it up
-    record = {"trace_id": digits_first, "run_id": digits_first.upper(), "parent_run_id": digits_first, "name": digits_first}
-    result = redact_value(record)
-    assert [result[key] for key in ("trace_id", "run_id", "parent_run_id")] == [digits_first, digits_first.upper(), digits_first]
-    assert result["name"].startswith("[redacted: long number]")
-    for odd in (EMAIL, "94857231-9126", digits_first + " " + API_KEY, digits_first + "0", 1234567890123):
-        assert redact_value({"run_id": odd})["run_id"] != odd, odd
-    assert redact_value({"run_id": None, "trace_id": "trace-1"}) == {"run_id": None, "trace_id": "trace-1"}
-
-
-def test_trace_writer_redacts_every_record_writes_one_line_each_and_keeps_the_file_private(tmp_path):
-    path = tmp_path / "traces.jsonl"
-    writer = TraceWriter(path)
-    writer.write({"run_id": "r1", "input": f"mail {EMAIL} key {API_KEY}", "api_key": API_KEY})
-    writer.write({"run_id": "r2", "input": "ünïcode ✓"})
-    lines = path.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 2
-    text = path.read_text(encoding="utf-8")
-    assert EMAIL not in text and API_KEY not in text and "a1b2c3d4" not in text
-    assert json.loads(lines[0])["api_key"] == REDACTED
-    assert json.loads(lines[1])["input"] == "ünïcode ✓"
-    if sys.platform != "win32":
-        assert path.stat().st_mode & 0o777 == 0o600
-
-
-def test_trace_writer_does_not_break_the_answer_when_the_file_cannot_be_written(tmp_path):
-    TraceWriter(tmp_path / "missing-folder" / "traces.jsonl").write({"run_id": "r1"})
-    assert not (tmp_path / "missing-folder").exists()
-
-
-def test_read_trace_reads_the_lines_and_a_missing_file_is_empty(tmp_path):
-    assert read_trace(tmp_path / "nothing.jsonl") == []
-    path = tmp_path / "t.jsonl"
-    path.write_text('{"a": 1}\n\n{"a": 2}\n', encoding="utf-8")
-    assert read_trace(path) == [{"a": 1}, {"a": 2}]
-
-
-def test_a_traced_run_writes_a_redacted_tree_whose_top_run_id_is_the_trace_id(tmp_path):
-    path = tmp_path / "traces.jsonl"
-    bot = a_bot(tool_call_message("order_status", {"order_id": "ord-1002"}), f"Sent to {EMAIL}.")
-    question = f"Where is ord-1002? Mail {EMAIL}, ring {PHONE}, my key is {API_KEY}, password={PASSWORD}"
-    result = say(bot, question, writer=TraceWriter(path))
-    text = path.read_text(encoding="utf-8")
-    for secret in (EMAIL, "900123", API_KEY, PASSWORD):
-        assert secret not in text
-    assert "[redacted: email address]" in text
+def test_the_tests_cannot_use_the_network():
+    with pytest.raises(AssertionError, match="network"):
+        socket.socket().bind(("127.0.0.1", 0))
+
+
+# --- Parsing a request ---------------------------------------------------------------------------------------------------
+
+
+def test_parse_chat_request_accepts_a_valid_request_and_strips_the_message():
+    assert parse_chat_request({"thread_id": "cust-1_A", "message": "  Where is it?\n"}) == ChatRequest("cust-1_A", "Where is it?")
+    assert parse_chat_request({"thread_id": "a" * 64, "message": "x" * MAX_MESSAGE_CHARS}).message == "x" * MAX_MESSAGE_CHARS
+
+
+def test_parse_chat_request_refuses_data_that_is_not_an_object_or_has_extra_fields():
+    for data in [None, [], "text", 5]:
+        with pytest.raises(ApiError) as caught:
+            parse_chat_request(data)
+        assert (caught.value.status, caught.value.code) == (400, "bad_request")
+        assert caught.value.message == "The body must be a JSON object with thread_id and message."
+    with pytest.raises(ApiError, match="Unknown fields: admin, zebra."):
+        parse_chat_request({"thread_id": "t", "message": "m", "zebra": 1, "admin": True})
+
+
+def test_parse_chat_request_refuses_a_thread_id_that_is_not_a_short_plain_name():
+    for thread_id in [None, 5, "", " ", "a b", "../etc", "a/b", "a" * 65, "é", "t\n", "a.b"]:
+        with pytest.raises(ApiError, match="thread_id must be 1 to 64 letters, digits, hyphens or underscores."):
+            parse_chat_request({"thread_id": thread_id, "message": "hi"})
+    with pytest.raises(ApiError, match="thread_id must be"):
+        parse_chat_request({"message": "hi"})
+
+
+def test_parse_chat_request_refuses_a_message_that_is_blank_missing_not_text_or_too_long():
+    for message in [None, 5, "", "   \n", ["hi"]]:
+        with pytest.raises(ApiError, match="message must be text that is not blank."):
+            parse_chat_request({"thread_id": "t", "message": message})
+    with pytest.raises(ApiError, match="message must be text that is not blank."):
+        parse_chat_request({"thread_id": "t"})
+    secret_message = API_KEY + "x" * MAX_MESSAGE_CHARS
+    with pytest.raises(ApiError) as caught:
+        parse_chat_request({"thread_id": "t", "message": secret_message})
+    assert caught.value.message == "message must be at most 500 characters."
+    assert API_KEY not in caught.value.message
+    # Spaces around the message do not count towards the limit.
+    assert parse_chat_request({"thread_id": "t", "message": " " * 50 + "x" * MAX_MESSAGE_CHARS + " " * 50}).message
+
+
+# --- Reading the body with a limit ---------------------------------------------------------------------------------------
+
+
+def a_request(body: bytes | list[bytes], headers: dict[str, str] | None = None) -> Request:
+    """A Starlette request whose body arrives in the given pieces."""
+    __tracebackhide__ = True
+    pieces = [body] if isinstance(body, bytes) else list(body)
+    queue = [{"type": "http.request", "body": piece, "more_body": True} for piece in pieces]
+    queue.append({"type": "http.request", "body": b"", "more_body": False})
+    sent: list[dict] = []
+
+    async def receive():
+        message = queue.pop(0)
+        sent.append(message)
+        return message
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    request = Request({"type": "http", "method": "POST", "path": "/", "headers": raw}, receive)
+    request.sent = sent  # type: ignore[attr-defined]
+    return request
+
+
+def test_read_body_returns_the_body_up_to_the_limit_and_the_default_limit_is_max_body_bytes():
+    request = a_request([b"ab", b"cd", b"e"])
+    assert asyncio.run(read_body(request, 5)) == b"abcde"
+    assert asyncio.run(read_body(a_request(b""), 5)) == b""
+    assert asyncio.run(read_body(a_request(b"x" * MAX_BODY_BYTES))) == b"x" * MAX_BODY_BYTES
+    with pytest.raises(ApiError):
+        asyncio.run(read_body(a_request(b"x" * (MAX_BODY_BYTES + 1))))
+
+
+def test_read_body_refuses_a_declared_size_over_the_limit_and_a_size_that_is_not_a_number():
+    request = a_request(b"x" * 10, {"Content-Length": "10"})
+    with pytest.raises(ApiError) as caught:
+        asyncio.run(read_body(request, 9))
+    assert (caught.value.status, caught.value.code) == (413, "payload_too_large")
+    assert request.sent == []  # type: ignore[attr-defined]
+    assert asyncio.run(read_body(a_request(b"x" * 9, {"Content-Length": "9"}), 9)) == b"x" * 9
+    with pytest.raises(ApiError) as caught:
+        asyncio.run(read_body(a_request(b"x", {"Content-Length": "lots"}), 10))
+    assert (caught.value.status, caught.value.message) == (400, "Content-Length is not a number.")
+
+
+def test_read_body_counts_a_body_that_declares_no_size_and_stops_reading_when_it_passes_the_limit():
+    request = a_request([b"x" * 4, b"y" * 4, b"z" * 4, b"w" * 4])
+    with pytest.raises(ApiError) as caught:
+        asyncio.run(read_body(request, 10))
+    assert caught.value.status == 413
+    assert len(request.sent) == 3  # type: ignore[attr-defined]
+
+
+# --- Locks ------------------------------------------------------------------------------------------------------------------
+
+
+def test_the_same_thread_waits_its_turn_and_different_threads_do_not_wait_for_each_other():
+    async def go():
+        locks = ThreadLocks()
+        order: list[str] = []
+
+        async def job(thread: str, name: str, pause: float):
+            async with locks.hold(thread):
+                order.append(f"{name} in")
+                await asyncio.sleep(pause)
+                order.append(f"{name} out")
+
+        await asyncio.gather(job("a", "a1", 0.05), job("a", "a2", 0), job("b", "b1", 0))
+        return order, len(locks)
+
+    order, left = asyncio.run(asyncio.wait_for(go(), 10))
+    assert order.index("a1 out") < order.index("a2 in")
+    assert order.index("b1 in") < order.index("a1 out")
+    assert left == 0  # a lock that nobody holds or waits for is dropped
+
+
+def test_a_lock_is_released_when_the_task_that_held_it_is_cancelled():
+    async def go():
+        locks = ThreadLocks()
+
+        async def hold_for_ever():
+            async with locks.hold("a"):
+                await asyncio.sleep(60)
+
+        task = asyncio.create_task(hold_for_ever())
+        await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        async with asyncio.timeout(1):
+            async with locks.hold("a"):
+                return True
+
+    assert asyncio.run(asyncio.wait_for(go(), 10))
+
+
+# --- The service: the app ---------------------------------------------------------------------------------------------------
+
+
+def test_health_says_ok_and_does_not_call_the_model(tmp_path, make_client):
+    app, model, _ = a_app(tmp_path)
+    response = make_client(app).get("/health")
+    assert (response.status_code, response.json()) == (200, {"status": "ok"})
+    assert model.calls == []
+
+
+def test_chat_returns_the_reply_the_thread_and_a_trace_id_and_every_question_has_its_own_trace(tmp_path, make_client):
+    app, _, path = a_app(tmp_path, "Hello! How can I help?")
+    response = post_chat(make_client(app), "Hi", "t-1")
+    body = response.json()
+    assert response.status_code == 200
+    assert set(body) == {"thread_id", "reply", "trace_id"}
+    assert (body["thread_id"], body["reply"]) == ("t-1", "Hello! How can I help?")
     records = read_trace(path)
-    assert {record["trace_id"] for record in records} == {result.trace_id}
-    roots = [record for record in records if record["parent_run_id"] is None]
-    assert [record["run_id"] for record in roots] == [result.trace_id]
-    ids = {record["run_id"] for record in records}
-    assert all(record["parent_run_id"] in ids | {None} for record in records)
-    assert [r["name"] for r in records if r["kind"] == "tool"] == list(result.tools_used)
-    assert {r["name"] for r in records if r["kind"] == "chain"} >= {"LangGraph", "remember", "agent", "tools"}
-    assert sum(1 for r in records if r["kind"] == "model") == 2
-    assert all(record["thread_id"] in (None, "cust-1001/c1") for record in records)
+    assert {record["trace_id"] for record in records} == {body["trace_id"]}
+    assert next(record for record in records if record["parent_run_id"] is None)["run_id"] == body["trace_id"]
+    assert uuid.UUID(body["trace_id"])
+    (tmp_path / "again").mkdir()
+    app, _, path = a_app(tmp_path / "again", "One.", "Two.")
+    client = make_client(app)
+    first, second = post_chat(client, "a").json(), post_chat(client, "b").json()
+    assert first["trace_id"] != second["trace_id"]
+    assert len(build_tree(read_trace(path))) == 2
 
 
-def test_a_tool_error_is_an_error_span_and_a_pause_for_a_person_is_a_paused_span_not_an_error(tmp_path):
-    path = tmp_path / "traces.jsonl"
-    bot = a_bot(tool_call_message("order_status", {"order_id": "ord-9999"}), "Not found.")
-    say(bot, "Where is ord-9999?", writer=TraceWriter(path))
-    tool = next(record for record in read_trace(path) if record["kind"] == "tool")
-    assert (tool["status"], tool["error"]["type"], tool["error"]["message"]) == ("error", "ToolError", "Unknown order 'ord-9999'.")
-    path = tmp_path / "second.jsonl"
-    bot = a_bot(refund_call("ord-1004", 7500), "Done.")
-    writer = TraceWriter(path)
-    first = say(bot, "Refund ord-1004", writer=writer)
-    paused = [record for record in read_trace(path) if record["status"] == "paused"]
-    assert [record["name"] for record in paused] == ["refund"]
-    assert paused[0]["error"] is None
-    assert "ord-1004" not in json.dumps(paused[0])  # nothing of the question for the person is written
-    assert all(record["status"] != "error" for record in read_trace(path))
-    with watching_hooks():
-        second = decide(bot.graph, CUSTOMER, "c1", {"action": "approve"}, writer)
-    assert first.trace_id != second.trace_id
-    assert {record["trace_id"] for record in read_trace(path)} == {first.trace_id, second.trace_id}
-    assert all(record["status"] in ("ok", "paused") for record in read_trace(path))
-
-
-def test_a_run_id_that_starts_with_digits_is_found_in_the_trace_file(tmp_path, monkeypatch):
+def test_reply_trace_id_is_in_the_file(tmp_path, make_client, monkeypatch):
     digits_first = uuid.UUID("94857231-9126-4bc7-8a3e-0123456789ab")
-    monkeypatch.setattr(lesson_main, "uuid", type("FixedUuid", (), {"uuid4": staticmethod(lambda: digits_first)}))
-    path = tmp_path / "traces.jsonl"
-    result = say(a_bot("Hello."), "hi", writer=TraceWriter(path))
-    assert result.trace_id == str(digits_first)
+    monkeypatch.setattr(lesson_main, "uuid", type("FixedUuid", (), {"uuid4": staticmethod(lambda: digits_first), "UUID": uuid.UUID, "uuid5": uuid.uuid5, "NAMESPACE_DNS": uuid.NAMESPACE_DNS}))
+    app, _, path = a_app(tmp_path, "It is on its way.")
+    body = post_chat(make_client(app)).json()
+    assert body["trace_id"] == str(digits_first)
+    records = read_trace(path)
+    assert {record["trace_id"] for record in records} == {str(digits_first)}
+    assert next(record for record in records if record["parent_run_id"] is None)["run_id"] == str(digits_first)
     assert str(digits_first) in path.read_text()
-    assert [r["run_id"] for r in read_trace(path) if r["parent_run_id"] is None] == [str(digits_first)]
 
 
-# --- Running it ---------------------------------------------------------------------------------------------------------------
+def test_a_thread_remembers_its_conversation_and_another_thread_does_not_see_it(tmp_path, make_client):
+    app, model, _ = a_app(tmp_path, "Nice to meet you, Sam.", "Your name is Sam.", "I do not know your name.")
+    client = make_client(app)
+    post_chat(client, "My name is Sam.", "thread-a")
+    post_chat(client, "What is my name?", "thread-a")
+    post_chat(client, "What is my name?", "thread-b")
+    texts = [[message.text for message in call] for call in model.calls]
+    assert "My name is Sam." in texts[1]
+    assert "Nice to meet you, Sam." in texts[1]
+    assert texts[1][-1] == "What is my name?"
+    assert "My name is Sam." not in texts[2]
+    assert len(model.calls[2]) == 2  # the system prompt and the question
 
 
-def test_main_asks_a_question_and_writes_a_trace(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(lesson_main, "TRACE_PATH", tmp_path / "traces.jsonl")
-    monkeypatch.setattr(lesson_main, "make_model", lambda: scripted(tool_call_message("order_status", {"order_id": "ord-1002"}), "It is on its way."))
-    monkeypatch.setattr(lesson_main, "make_embeddings", BagOfWordsEmbeddings)
-    monkeypatch.setattr(sys, "argv", ["main.py", "Where is ord-1002?"])
+def test_one_graph_and_one_checkpointer_serve_every_request(tmp_path, make_client):
+    saver = InMemorySaver()
+    app, _, _ = a_app(tmp_path, "One.", "Two.", checkpointer=saver)
+    client = make_client(app)
+    graph = app.state.shop.graph
+    post_chat(client, "a", "t1")
+    post_chat(client, "b", "t2")
+    assert app.state.shop.graph is graph
+    assert graph.checkpointer is saver
+    for thread in ("t1", "t2"):
+        assert saver.get_tuple({"configurable": {"thread_id": thread}}) is not None
+    assert [m.text for m in graph.get_state({"configurable": {"thread_id": "t1"}}).values["messages"]] == ["a", "One."]
+
+
+def test_an_app_that_makes_a_new_checkpointer_for_each_request_forgets_the_thread():
+    model = scripted("First.", "Second.")
+    config: Any = {"configurable": {"thread_id": "t1"}}
+    make_bot(model, InMemorySaver()).invoke({"messages": [("user", "My name is Sam.")]}, config)
+    make_bot(model, InMemorySaver()).invoke({"messages": [("user", "What is my name?")]}, config)
+    assert len(model.calls[1]) == 2  # the system prompt and the question: the first request is gone
+
+
+def test_two_questions_on_the_same_thread_at_the_same_time_are_answered_one_after_the_other_in_chat_and_in_a_stream(tmp_path):
+    for endpoint in ("/chat", "/chat/stream"):
+        folder = tmp_path / endpoint.replace("/", "_")
+        folder.mkdir()
+        app, model, _ = a_app(folder, model=SlowStreamModel(replies=["Reply one.", "Reply two."]))
+
+        async def go():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                body = {"thread_id": "t1"}
+                return await asyncio.gather(
+                    client.post(endpoint, json=body | {"message": "first"}),
+                    client.post(endpoint, json=body | {"message": "second"}),
+                )
+
+        responses = asyncio.run(asyncio.wait_for(go(), 15))
+        assert [r.status_code for r in responses] == [200, 200]
+        state = app.state.shop.graph.get_state({"configurable": {"thread_id": "t1"}})
+        assert [message.type for message in state.values["messages"]] == ["human", "ai", "human", "ai"], endpoint
+
+
+def test_a_question_that_makes_the_agent_loop_for_ever_is_stopped_by_the_step_limit(tmp_path, make_client, caplog):
+    caplog.set_level(logging.DEBUG)
+    loop = [ask_for("order_status", "ord-1001", call_id=f"call_{number}") for number in range(40)]
+    app, model, _ = a_app(tmp_path, *loop)
+    response = post_chat(make_client(app, raise_server_exceptions=False))
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert "GraphRecursionError" in caplog.text
+    assert 1 < len(model.calls) <= RECURSION_LIMIT  # each pass of the loop is two steps, so far fewer calls than the limit
+    config = prepare_run(app.state.shop, ChatRequest("t1", "hi")).config
+    assert config["recursion_limit"] == RECURSION_LIMIT
+
+
+def test_the_app_runs_with_debug_off_and_a_debug_app_would_send_the_traceback(tmp_path, make_client):
+    app, _, _ = a_app(tmp_path)
+    assert app.debug is False
+    async def boom(request):
+        raise RuntimeError(f"password={PASSWORD}")
+
+    from starlette.routing import Route
+
+    app = Starlette(debug=True, routes=[Route("/boom", boom)])
+    response = make_client(app, raise_server_exceptions=False).get("/boom")
+    assert "Traceback" in response.text
+    assert PASSWORD in response.text
+
+
+# --- The service: requests from a web page in a browser -----------------------------------------------------------------------
+
+
+def test_a_body_that_is_not_declared_as_json_gets_415_even_when_it_holds_valid_json(tmp_path, make_client):
+    """A web page can send `text/plain` to any address without asking first; only `application/json` makes the browser ask (a preflight)."""
+    app, model, path = a_app(tmp_path, "One.", "Two.", "Three.")
+    client = make_client(app)
+    body = json.dumps({"thread_id": "t1", "message": "hi"})
+    for path_ in ("/chat", "/chat/stream"):
+        for content_type in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "application/jsonp", ""):
+            response = client.post(path_, content=body, headers={"Content-Type": content_type})
+            assert response.status_code == 415, (path_, content_type)
+            assert response.json() == {
+                "error": {
+                    "code": "unsupported_media_type",
+                    "message": "Send the body as JSON with the header Content-Type: application/json.",
+                }
+            }
+    assert model.calls == []
+    assert read_trace(path) == []
+    for content_type in ("application/json", "Application/JSON", "application/json; charset=utf-8"):  # accepted in any case, with a charset
+        assert client.post("/chat", content=body, headers={"Content-Type": content_type}).status_code == 200, content_type
+    assert len(model.calls) == 3
+
+
+def test_a_request_from_a_page_on_another_site_is_refused_with_403_and_one_from_this_computer_or_with_no_origin_works(tmp_path, make_client):
+    app, model, path = a_app(tmp_path, "unused")
+    client = make_client(app)
+    evil = ["https://evil.example", "http://localhost.evil.com", "http://127.0.0.1.evil.com", "null", "file://", "ftp://localhost", "http://[::1", "", "http://192.168.1.20:8000", "http://10.0.0.5", "http://0.0.0.0:8000", "http://127.1", "http://2130706433"]
+    for origin in evil:
+        for path_ in ("/chat", "/chat/stream"):
+            response = client.post(path_, json={"thread_id": "t1", "message": "hi"}, headers={"Origin": origin})
+            assert response.status_code == 403, (path_, origin)
+            assert response.json()["error"]["code"] == "forbidden_origin"
+            assert origin not in response.text or origin == ""
+    response = client.post("/chat", content=b"x" * (MAX_BODY_BYTES + 1), headers={"Origin": "https://evil.example"})
+    assert response.status_code == 403  # refused before the size is looked at
+    response = client.post("/chat", content="{}", headers={"Origin": "https://evil.example", "Content-Type": "text/plain"})
+    assert response.status_code == 403
+    assert model.calls == []
+    assert read_trace(path) == []
+    (tmp_path / "again").mkdir()
+    app, _, _ = a_app(tmp_path / "again", *[f"Reply {number}." for number in range(6)])
+    client = make_client(app)
+    assert post_chat(client).status_code == 200  # no Origin header, as from curl
+    for origin in ("http://localhost:3000", "http://127.0.0.1:8000", "https://localhost", "http://[::1]:8000", "http://127.0.0.2"):
+        assert post_chat(client, headers={"Origin": origin}).status_code == 200, origin
+    assert client.get("/health", headers={"Origin": "https://evil.example"}).status_code == 200  # nothing to protect here
+
+
+# --- The service: bad requests ---------------------------------------------------------------------------------------------
+
+
+def test_bad_requests_get_a_json_error_with_a_status_a_code_and_a_message_and_do_not_reach_the_model(tmp_path, make_client):
+    app, model, path = a_app(tmp_path, "unused")
+    client = make_client(app)
+    cases = [
+        (client.post("/chat", content=b"not json"), 400, "The body must be valid JSON."),
+        (client.post("/chat", content=b"\xff\xfe"), 400, "The body must be valid JSON."),
+        (client.post("/chat", json=[1]), 400, "The body must be a JSON object with thread_id and message."),
+        (client.post("/chat", json={"thread_id": "a b", "message": "x"}), 400, "thread_id must be 1 to 64 letters, digits, hyphens or underscores."),
+        (client.post("/chat", json={"thread_id": "t", "message": " "}), 400, "message must be text that is not blank."),
+    ]  # fmt: skip
+    for response, status, message in cases:
+        assert response.status_code == status
+        assert response.json() == {"error": {"code": "bad_request", "message": message}}
+    assert model.calls == []
+    assert read_trace(path) == []
+
+
+def test_an_error_never_repeats_what_the_client_sent(tmp_path, make_client):
+    app, _, _ = a_app(tmp_path)
+    response = make_client(app).post("/chat", json={"thread_id": "t", "message": API_KEY + "x" * 600})
+    assert response.status_code == 400
+    assert API_KEY not in response.text
+
+
+def test_a_body_over_the_limit_is_refused_with_413_before_the_model_is_asked(tmp_path, make_client):
+    app, model, _ = a_app(tmp_path, "unused")
+    client = make_client(app)
+    response = client.post("/chat", content=b"x" * (MAX_BODY_BYTES + 1))
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+    assert model.calls == []
+
+
+def test_a_body_with_no_declared_size_is_counted_as_it_arrives(tmp_path, make_client):
+    app, model, _ = a_app(tmp_path, "unused")
+    client = make_client(app)
+    pieces = (chunk for chunk in [b"x" * 3000, b"y" * 3000])
+    response = client.post("/chat", content=pieces)
+    assert response.status_code == 413
+    assert model.calls == []
+
+
+def test_a_body_of_exactly_the_limit_is_accepted_and_one_byte_more_is_not(tmp_path, make_client):
+    app, _, _ = a_app(tmp_path, "Hi.")
+    client = make_client(app)
+    base = b'{"thread_id": "t", "message": "hi"}'
+    exact = base + b" " * (MAX_BODY_BYTES - len(base))
+    assert client.post("/chat", content=exact).status_code == 200
+    assert client.post("/chat", content=exact + b" ").status_code == 413
+
+
+def test_unknown_paths_and_wrong_methods_get_the_same_json_error_shape(tmp_path, make_client):
+    app, _, _ = a_app(tmp_path)
+    client = make_client(app)
+    missing = client.get("/nothing")
+    assert (missing.status_code, missing.json()) == (404, {"error": {"code": "http_error", "message": "Not Found"}})
+    wrong = client.put("/chat")
+    assert (wrong.status_code, wrong.json()["error"]["message"]) == (405, "Method Not Allowed")
+    assert wrong.headers["allow"] == "POST"
+    assert client.get("/chat").status_code == 405
+
+
+# --- The service: time limits and errors ----------------------------------------------------------------------------------
+
+
+def test_a_question_that_runs_out_of_time_gets_504_and_the_trace_shows_the_cancellation(tmp_path, make_client):
+    model = HangingModel(replies=["late"])
+    app, _, path = a_app(tmp_path, model=model, timeout=0.2)
+    client = make_client(app)
+    try:
+        response = post_chat(client)
+        assert response.status_code == 504
+        assert response.json() == {"error": {"code": "timeout", "message": "The bot took too long to answer. Please try again."}}
+
+        def root_failed() -> bool:
+            roots = [r for r in read_trace(path) if r["parent_run_id"] is None]
+            return bool(roots) and roots[0]["status"] == "error"
+
+        assert eventually(root_failed)
+        assert [r for r in read_trace(path) if r["parent_run_id"] is None][0]["error"]["type"] == "CancelledError"
+    finally:
+        model.gate.set()
+
+
+def test_the_time_limit_covers_the_wait_for_the_threads_lock(tmp_path):
+    async def go():
+        model = HangingModel(replies=["late"])
+        app, _, _ = a_app(tmp_path, model=model, timeout=0.2)
+        service: ShopService = app.state.shop
+        try:
+            async with service.locks.hold("t1"):
+                with pytest.raises(ApiError) as caught:
+                    await answer_chat(service, ChatRequest("t1", "hi"))
+            return caught.value
+        finally:
+            model.gate.set()
+
+    error = asyncio.run(asyncio.wait_for(go(), 10))
+    assert (error.status, error.code) == (504, "timeout")
+    assert error.message == "The bot took too long to answer. Please try again."
+
+
+def test_an_unplanned_error_gets_500_with_an_error_id_and_nothing_else_from_the_error(tmp_path, make_client, caplog):
+    caplog.set_level(logging.DEBUG)
+    app, _, _ = a_app(tmp_path, model=ExplodingModel(replies=[]))
+    client = make_client(app)  # the client re-raises errors that escape the app: none must
+    response = post_chat(client, "Hi")
+    assert response.status_code == 500
+    body = response.json()
+    assert body["error"]["code"] == "internal_error"
+    error_id = body["error"]["message"].removeprefix("Something went wrong on our side. Error id: ").removesuffix(".")
+    assert len(error_id) == 12
+    for leak in (PASSWORD, API_KEY, "Traceback", "RuntimeError", "main.py", "connection failed"):
+        assert leak not in response.text, leak
+    assert error_id in caplog.text
+    assert "RuntimeError" in caplog.text  # the log has what the operator needs, with the secrets removed
+    assert PASSWORD not in caplog.text
+    assert API_KEY not in caplog.text
+
+
+def test_an_unplanned_error_leaves_the_service_working(tmp_path, make_client):
+    app, _, _ = a_app(tmp_path, model=ExplodingModel(replies=[]))
+    client = make_client(app)
+    assert post_chat(client).status_code == 500
+    assert client.get("/health").status_code == 200
+    assert post_chat(client, thread="t2").status_code == 500
+
+
+def test_the_trace_of_a_failed_question_has_the_error_with_the_secret_removed(tmp_path, make_client):
+    app, _, path = a_app(tmp_path, model=ExplodingModel(replies=[]))
+    post_chat(make_client(app))
+    assert eventually(lambda: any(r["status"] == "error" for r in read_trace(path)))
+    text = path.read_text(encoding="utf-8")
+    assert PASSWORD not in text
+    assert API_KEY not in text
+    assert "RuntimeError" in text
+
+
+def test_a_secret_in_a_question_reaches_neither_the_trace_nor_the_log(tmp_path, make_client, caplog):
+    caplog.set_level(logging.DEBUG)
+    app, _, path = a_app(tmp_path, ask_for("order_status", "ord-1002"), "On its way.")
+    message = f"Where is ord-1002? my key is {API_KEY} and my email is {EMAIL}"
+    response = post_chat(make_client(app), message)
+    assert response.status_code == 200
+    for secret in (API_KEY, EMAIL):
+        assert secret not in path.read_text(encoding="utf-8")
+        assert secret not in caplog.text
+
+
+# --- The service: streaming ---------------------------------------------------------------------------------------------------
+
+
+def test_sse_event_writes_an_event_line_a_data_line_and_a_blank_line():
+    assert sse_event("token", {"text": "hi"}) == 'event: token\ndata: {"text": "hi"}\n\n'
+    assert sse_event("token", {"text": "café\nline"}) == 'event: token\ndata: {"text": "café\\nline"}\n\n'
+
+
+def test_a_stream_sends_the_answer_as_token_events_then_done_with_the_trace_id(tmp_path, make_client):
+    app, _, path = a_app(tmp_path, "Your kettle is on its way")
+    with make_client(app).stream("POST", "/chat/stream", json={"thread_id": "t1", "message": "Where?"}) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert response.headers["cache-control"] == "no-cache"
+        text = "".join(response.iter_text())
+    events = events_of(text)
+    tokens = [data["text"] for name, data in events if name == "token"]
+    assert len(tokens) > 1
+    assert "".join(tokens) == "Your kettle is on its way"
+    assert [name for name, _ in events][-1] == "done"
+    done = events[-1][1]
+    assert done["thread_id"] == "t1"
+    assert {record["trace_id"] for record in read_trace(path)} == {done["trace_id"]}
+
+
+def test_a_stream_with_a_tool_call_sends_tokens_only_for_the_answer(tmp_path, make_client):
+    app, _, path = a_app(tmp_path, ask_for("order_status", "ord-1002"), "It is on its way")
+    with make_client(app).stream("POST", "/chat/stream", json={"thread_id": "t1", "message": "Where?"}) as response:
+        events = events_of("".join(response.iter_text()))
+    assert "".join(data["text"] for name, data in events if name == "token") == "It is on its way"
+    assert [r["name"] for r in read_trace(path) if r["kind"] == "tool"] == ["order_status"]
+
+
+def test_a_stream_uses_the_same_thread_memory_as_chat(tmp_path, make_client):
+    app, model, _ = a_app(tmp_path, "Hello Sam", "You are Sam")
+    client = make_client(app)
+    with client.stream("POST", "/chat/stream", json={"thread_id": "t1", "message": "I am Sam"}) as response:
+        "".join(response.iter_text())
+    assert post_chat(client, "Who am I?").json()["reply"] == "You are Sam"
+    assert "I am Sam" in [message.text for message in model.calls[1]]
+
+
+def test_a_stream_with_a_bad_request_gets_a_normal_json_error_and_not_an_event_stream(tmp_path, make_client):
+    app, model, _ = a_app(tmp_path)
+    client = make_client(app)
+    response = client.post("/chat/stream", json={"thread_id": "bad id", "message": "x"})
+    assert response.status_code == 400
+    assert response.headers["content-type"].startswith("application/json")
+    assert client.post("/chat/stream", content=b"x" * (MAX_BODY_BYTES + 1)).status_code == 413
+    assert model.calls == []
+
+
+def test_a_stream_that_runs_out_of_time_ends_with_an_error_event_and_no_done(tmp_path, make_client):
+    model = HangingModel(replies=["late"])
+    app, _, _ = a_app(tmp_path, model=model, timeout=0.2)
+    try:
+        with make_client(app).stream("POST", "/chat/stream", json={"thread_id": "t1", "message": "hi"}) as response:
+            events = events_of("".join(response.iter_text()))
+    finally:
+        model.gate.set()
+    assert events == [("error", {"code": "timeout", "message": "The bot took too long to answer. Please try again."})]
+
+
+def test_a_stream_that_fails_ends_with_an_error_event_that_holds_no_secret(tmp_path, make_client, caplog):
+    caplog.set_level(logging.DEBUG)
+    app, _, _ = a_app(tmp_path, model=ExplodingModel(replies=[]))
+    with make_client(app).stream("POST", "/chat/stream", json={"thread_id": "t1", "message": "hi"}) as response:
+        text = "".join(response.iter_text())
+    events = events_of(text)
+    assert [name for name, _ in events] == ["error"]
+    assert events[0][1]["code"] == "internal_error"
+    for leak in (PASSWORD, API_KEY, "Traceback", "RuntimeError"):
+        assert leak not in text
+    assert events[0][1]["message"].rstrip(".").split()[-1] in caplog.text  # the error id is in the log
+    assert PASSWORD not in caplog.text
+
+
+# --- The service: the server settings ------------------------------------------------------------------------------------------
+
+
+def test_server_config_listens_on_this_computer_by_default_and_writes_no_access_log(tmp_path):
+    app, _, _ = a_app(tmp_path)
+    config = server_config(app)
+    assert (config.host, config.port) == ("127.0.0.1", 8000)
+    assert config.app is app
+    assert config.access_log is False
+    assert config.limit_concurrency == MAX_CONNECTIONS
+    assert config.timeout_keep_alive == KEEP_ALIVE_SECONDS
+    assert config.timeout_graceful_shutdown == SHUTDOWN_SECONDS
+
+
+def test_server_config_accepts_the_addresses_of_this_computer_and_a_chosen_port(tmp_path):
+    app, _, _ = a_app(tmp_path)
+    for host in ("127.0.0.1", "localhost", "::1", "127.0.0.2"):
+        assert server_config(app, host, 9001).host == host
+    assert server_config(app, port=9001).port == 9001
+
+
+def test_server_config_refuses_every_address_that_other_computers_can_reach(tmp_path):
+    app, _, _ = a_app(tmp_path)
+    for host in ("0.0.0.0", "::", "", "192.168.1.20", "10.0.0.5", "example.com", "127.0.0.1.evil.com", "0"):
+        with pytest.raises(ValueError, match="Refusing to listen on"):
+            server_config(app, host)
+    with pytest.raises(ValueError) as caught:
+        server_config(app, "0.0.0.0")
+    assert str(caught.value) == "Refusing to listen on 0.0.0.0: only this computer may connect. Use 127.0.0.1."
+
+
+# --- Not sending traces anywhere ---------------------------------------------------------------------------------------------
+
+
+def test_the_tests_run_with_langsmith_tracing_off_and_the_check_notices_when_it_is_on():
+    assert external_tracing_enabled() is False
+    with tracing_context(enabled=True):
+        assert external_tracing_enabled() is True
+
+
+def run_main(monkeypatch, *arguments: str) -> list[str]:
+    """Run `main()` with the given command line, with a fake server and a scripted model, and return what it did."""
+    __tracebackhide__ = True
+    done: list[str] = []
+
+    class FakeServer:
+        def __init__(self, config: uvicorn.Config) -> None:
+            done.append(f"server {config.host}:{config.port}")
+
+        def run(self) -> None:
+            done.append("run")
+
+    monkeypatch.setattr(sys, "argv", ["main.py", *arguments])
+    monkeypatch.setattr(lesson_main.uvicorn, "Server", FakeServer)
+    monkeypatch.setattr(lesson_main, "make_model", lambda: done.append("model") or scripted("Hi"))
     lesson_main.main()
-    out = capsys.readouterr().out
-    assert "It is on its way." in out and "Tools used: order_status" in out and "payments: []" in out
-    assert read_trace(tmp_path / "traces.jsonl")
+    return done
 
 
-def test_main_asks_a_person_to_decide_a_large_refund(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(lesson_main, "TRACE_PATH", tmp_path / "traces.jsonl")
-    monkeypatch.setattr(lesson_main, "make_model", lambda: scripted(refund_call("ord-1004", 7500), "Refund issued."))
-    monkeypatch.setattr(lesson_main, "make_embeddings", BagOfWordsEmbeddings)
-    monkeypatch.setattr(sys, "argv", ["main.py", "Refund ord-1004"])
-    answers = iter(["maybe", "edit 1.005", "edit 60"])
-    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
-    lesson_main.main()
-    out = capsys.readouterr().out
-    assert "Approve a refund of £75.00 for order ord-1004? (item: jacket)" in out
-    assert out.count("Type approve, edit AMOUNT or reject REASON.") == 1 and "at most two decimal places" in out
-    assert "Refund issued." in out and "payments: [('ord-1004', 6000)]" in out
+def test_main_refuses_to_start_when_langchain_would_send_traces_away_serves_on_this_computer_and_shows_a_trace(monkeypatch, tmp_path, capsys):
+    with tracing_context(enabled=True):
+        with pytest.raises(SystemExit) as stopped:
+            run_main(monkeypatch)
+    message = str(stopped.value)
+    assert message.startswith("LangSmith tracing is switched on")
+    named = set(re.findall(r"[A-Z][A-Z_0-9]+", message))  # whole names, so that LANGCHAIN_TRACING_V2 does not count as LANGCHAIN_TRACING
+    assert {"LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"} <= named
+    assert capsys.readouterr().out == ""  # nothing was started or announced
+    assert run_main(monkeypatch) == ["model", "server 127.0.0.1:8000", "run"]
+    assert "Serving on http://127.0.0.1:8000" in capsys.readouterr().out
+    TraceWriter(tmp_path / "t.jsonl").write(a_record("a", kind="tool", name="order_status"))
+    monkeypatch.setattr(lesson_main, "TRACE_PATH", tmp_path / "t.jsonl")
+    assert run_main(monkeypatch, "show") == []  # no server and no model
+    assert capsys.readouterr().out == "tool order_status 1.0 ms ok\n"
 
 
-def test_main_eval_asks_every_case_three_times_and_prints_the_pass_rate(tmp_path, monkeypatch, capsys):
-    replies = [reply for case in GOLDEN_CASES for _ in range(RUNS_PER_CASE) for reply in SCRIPTS[case.question]]
-    monkeypatch.setattr(lesson_main, "make_model", lambda: scripted(*replies))
-    monkeypatch.setattr(lesson_main, "make_embeddings", BagOfWordsEmbeddings)
-    monkeypatch.setattr(sys, "argv", ["main.py", "eval"])
-    lesson_main.main()
-    assert "18 of 18 runs passed (100%)" in capsys.readouterr().out
-    monkeypatch.setattr(lesson_main, "make_model", lambda: scripted(*[SCRIPTS["Hello!"][0]] * 40))
-    with pytest.raises(EvalFailedError):
-        lesson_main.main()
+def test_make_tools_has_the_two_shop_tools_and_the_bot_is_built_with_them():
+    assert [tool.name for tool in make_tools()] == ["order_status", "return_check"]
+    model = scripted("Hi")
+    make_bot(model).invoke({"messages": [("user", "hi")]})
+    assert model.bindings[0]["tool_names"] == ["order_status", "return_check"]
