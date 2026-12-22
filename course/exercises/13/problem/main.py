@@ -320,7 +320,9 @@ def exact_match(answer: str, expected: str) -> float:
 # `ValueError("A phrase must not be empty.")`, because "" is inside every text and an empty list is true for every answer.
 # One text instead of a list raises `TypeError("phrases must be a list of texts, not one text.")`, because looping over a text gives
 # its letters, and nearly every answer holds every letter of a short phrase. It is a substring check: "It is not on its way" holds
-# "on its way", so use a rubric when the meaning matters.
+# "on its way", so use a rubric when the meaning matters. One rule keeps numbers whole: the phrase must not have a digit (0 to 9) just
+# before it or just after it, so "12 days ago" is found in "delivered 12 days ago" and not in "delivered 112 days ago". Use
+# `re.search(f"(?<![0-9]){re.escape(phrase)}(?![0-9])", text)` for each phrase.
 def contains(answer: str, phrases: Sequence[str]) -> float:
     """Score 1.0 when the answer holds every phrase."""
     raise NotImplementedError("Not implemented: contains")

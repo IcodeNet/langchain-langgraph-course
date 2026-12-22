@@ -234,6 +234,15 @@ def test_contains_passes_when_every_phrase_is_in_the_answer_and_is_all_or_nothin
     assert contains("It is on its way.", ["tomorrow"]) == 0.0
 
 
+def test_contains_keeps_numbers_whole():
+    assert contains("Your mug was delivered 12 days ago.", ["12 days ago"]) == 1.0
+    assert contains("12 days ago", ["12 days ago"]) == 1.0
+    assert contains("Your mug was delivered 112 days ago.", ["12 days ago"]) == 0.0
+    assert contains("It was delivered 45 days ago.", ["5 days ago"]) == 0.0
+    assert contains("Order ord-10034 is on its way.", ["ord-1003"]) == 0.0
+    assert contains("It is not on its way", ["on its way"]) == 1.0  # text that is not a number is still a substring check
+
+
 def test_contains_fails_an_empty_answer():
     assert contains("", ["on its way"]) == 0.0
     assert contains("   ", ["on its way"]) == 0.0
