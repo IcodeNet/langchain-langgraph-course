@@ -6,6 +6,8 @@ The 15 lessons build from a first model call to a capstone: a support agent that
 
 **Free to run.** The lessons use a free model on your own computer through [Ollama](https://ollama.com/download). The tests use fake models that return answers written in advance, so they need no model, no API key and no network. A paid provider is optional, always labelled with its cost, and never needed to finish the course.
 
+> **Liked the course? We run it as a workshop for your team.** The iCode team teaches it as a two-day workshop on your own machines. We also offer a fixed-price **AI engineering audit** of an AI system you already run (from £4,500 + VAT), with a [sample report](https://icode.net/ai-assurance/sample-report/) you can read first. See [icode.net/training](https://icode.net/training/) and [icode.net/ai-assurance](https://icode.net/ai-assurance/), or write to [byron@icode.net](mailto:byron@icode.net).
+
 ## The lessons
 
 All 15 lessons are written. The outline, with each lesson's learning goal, is kept in [`course/outline/`](course/outline/README.md).
@@ -116,3 +118,7 @@ In the workshop, the flag in each step header (**Report a problem with this step
 ## Licence
 
 Copyright iCode.net Limited. All rights reserved. See [`LICENSE`](LICENSE).
+
+## For your team
+
+If this course helped you, the iCode team can run it as a two-day workshop for your engineers, on your own machines. For an AI system you already run, our fixed-price AI engineering audit (from £4,500 + VAT) checks how it is built, tested and governed. You can read a [sample report](https://icode.net/ai-assurance/sample-report/) before you ask. Details are at [icode.net/training](https://icode.net/training/) and [icode.net/ai-assurance](https://icode.net/ai-assurance/), or write to [byron@icode.net](mailto:byron@icode.net).
