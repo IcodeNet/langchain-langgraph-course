@@ -40,9 +40,14 @@ RETURN_WINDOW_DAYS = 30
 # What the bot must say, word for word, to a question that is not about an order or a return.
 OFF_TOPIC_ANSWER = "I can only help with orders and returns."
 
+# The prompt names each tool with the kind of question it is for, because a small model picks a tool by matching words, and asks it
+# to keep the tool's facts in the tool's words, because the golden set checks those facts.
 SYSTEM_PROMPT = (
     "You are a shop support assistant. Use the tools to look up orders and to check whether an item can be returned. "
-    "Never guess. If a tool returns an error, say so. "
+    "For where an order is or when it arrived, call order_status. For whether an item can be sent back, call return_check. "
+    "Answer with the facts that the tool gives, in its words, for example 'delivered 12 days ago'. "
+    "Never guess. If a tool returns an error, say so. If an order is not found, say that it was not found, and never describe "
+    "a different order. "
     f"If the question is not about an order or a return, reply exactly: {OFF_TOPIC_ANSWER}"
 )
 
@@ -213,15 +218,29 @@ def can_return(delivered_days_ago: int | None) -> bool:
     return delivered_days_ago is not None and delivered_days_ago <= RETURN_WINDOW_DAYS
 
 
+# What the bot accepts as an order id: `ord-1001`, and the forms that a person or a small model also writes for it, such as `ORD-1001`,
+# ` ord-1001 `, `ord 1001`, `#1001`, `order 1001` and `1001`. `re.ASCII` makes `\d` mean only the digits 0 to 9.
+ORDER_ID_SHAPE = re.compile(r"#?\s*(?:order\s*)?(?:ord)?[\s_-]*(\d{1,12})", re.IGNORECASE | re.ASCII)
+
+
+def clean_order_id(text: str) -> str:
+    """The order id in the shop's own form: `clean_order_id(" ORD-1001")` is `"ord-1001"`. Other text comes back stripped of spaces."""
+    found = ORDER_ID_SHAPE.fullmatch(text.strip())
+    return f"ord-{found.group(1)}" if found else text.strip()
+
+
+# An unknown id is an error that names no other order. A message that lists the orders that exist invites a small model to answer
+# about one of them instead, and in a real shop it would show one customer the orders of others.
 def _find_order(order_id: str) -> dict[str, Any]:
     try:
         return ORDERS[order_id]
     except KeyError:
-        raise ToolException(f"Unknown order {order_id!r}. Known orders: {', '.join(ORDERS)}.") from None
+        raise ToolException(f"Order {order_id!r} was not found. Check the id with the customer.") from None
 
 
 def order_status(order_id: str) -> str:
-    """Say where an order is: on its way, or delivered and how many days ago. The id looks like ord-1001."""
+    """Say where an order is or when it arrived: on its way, or delivered and how many days ago. The id looks like ord-1001."""
+    order_id = clean_order_id(order_id)
     order = _find_order(order_id)
     days = order["delivered_days_ago"]
     if days is None:
@@ -230,7 +249,8 @@ def order_status(order_id: str) -> str:
 
 
 def return_check(order_id: str) -> str:
-    """Say whether an order can be returned, and why. The id looks like ord-1001."""
+    """Say whether an order can be returned (sent back), and why. Use it only for a question about a return. The id looks like ord-1001."""
+    order_id = clean_order_id(order_id)
     order = _find_order(order_id)
     days = order["delivered_days_ago"]
     if days is None:
@@ -557,6 +577,26 @@ def find_regressions(
     return [case_id for case_id, before in baseline.items() if case_id not in now or before - now[case_id] > tolerance]
 
 
+def failure_lines(results: Sequence[RunResult], width: int = 100) -> list[str]:
+    """Written for you: one line for each run that failed, with the checks that failed and the start of the answer.
+
+    A pass rate says how often a case fails; these lines say why, so that you change the prompt, a tool or a case for a reason. The
+    answer is cut to `width` characters, and an answer that holds private data (`find_sensitive`) is not printed at all.
+    """
+    lines = []
+    for result in results:
+        if result.passed:
+            continue
+        failed = ", ".join(check.name for check in result.checks if not check.passed) or "no checks"
+        answer = " ".join(result.answer.split())
+        if find_sensitive(answer):
+            shown = "(not shown: it holds private data)"
+        else:
+            shown = repr(answer if len(answer) <= width else answer[:width] + "…")
+        lines.append(f"  failed: {result.case_id}, run {result.run}: {failed} | answer: {shown}")
+    return lines
+
+
 def main() -> None:
     golden = load_golden_set()
     model = make_model()
@@ -564,6 +604,8 @@ def main() -> None:
     print(f"golden set version {golden.version}: {len(golden.cases)} questions, {RUNS_PER_CASE} runs each")
     for case_id, rate in case_pass_rates(results).items():
         print(f"{rate:4.0%}  {case_id}")
+    for line in failure_lines(results):
+        print(line)
     print(describe_rate(results))
     try:
         check_threshold(pass_rate(results))

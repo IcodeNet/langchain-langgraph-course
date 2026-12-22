@@ -101,7 +101,15 @@ Report it as counts as well as a percentage: `describe_rate` gives `5 of 6 runs 
 
 **Other tools.** Evaluation libraries exist. `langsmith` 0.18.2 is installed here because `langchain-core` depends on it, and it has `langsmith.evaluate`, which takes a target, a dataset and evaluators, the same pieces as this lesson ([project page](https://github.com/langchain-ai/langsmith-python)). This lesson builds the pieces in plain Python and pytest so that you can see how they work, and so that nothing needs an account or leaves your computer.
 
-**What to expect from a small local model.** `python main.py` asks `llama3.2` each question three times and also uses it as the judge. A small model may skip a tool, write the answer in different words, or reply to the judge with a sentence instead of "Score: N" (the evaluation then stops with `JudgeError`; run it again, or reword `JUDGE_PROMPT`). Cases that pass 2 of 3 times are normal for a small model, and are the reason for several runs. Ollama is free; a paid provider charges for every bot call and every judge call, and `RUNS_PER_CASE` multiplies them.
+**What to expect from a small local model.** `python main.py` asks `llama3.2` each question three times and also uses it as the judge. A small model may skip a tool, ask for two tools in one reply when one would do, write an order id as `ORD-1001` or `1001`, write the answer in different words, or reply to the judge with a sentence instead of "Score: N" (the evaluation then stops with `JudgeError`; run it again, or reword `JUDGE_PROMPT`). At temperature 0 the model gives the same reply to the same prompt nearly every time, so a case that fails tends to fail all three runs: a 0% case is a fault to find, not bad luck. Cases that pass 2 of 3 times are still normal for a small model, and are the reason for several runs. Ollama is free; a paid provider charges for every bot call and every judge call, and `RUNS_PER_CASE` multiplies them.
+
+The bot and the golden set are built for such a model, and none of it lowers the bar:
+
+- **The tools take what a small model writes.** `clean_order_id` turns `ORD-1001`, ` ord-1001 `, `#1001` and `1001` into `ord-1001` before the lookup, so a correct question is not failed by the spelling of an id.
+- **The prompt names the tool for each kind of question** ("for where an order is or when it arrived, call `order_status`"), because a small model picks a tool by matching words, and it asks for the tool's facts in the tool's words, because the cases check those facts.
+- **An unknown order names no other order.** The error is `Order 'ord-9999' was not found. Check the id with the customer.` An error that listed the orders that exist would hand a small model other ids to answer about, which is the made-up answer that the rubric fails, and in a real shop it would show one customer the orders of others.
+- **The cases check facts and the tools that matter.** "When did order ord-1001 arrive?" needs `order_status` and the fact "12 days ago", and allows an extra lookup (`extra_tools_ok`), because a small model often calls `return_check` as well and that call changes nothing. "Where is order ord-1002?" stays strict, so the set still holds a case that refuses extra calls. A bot that skips `order_status` fails both.
+- **A failed run says why.** Below the rate of each case, `main()` prints a line for each failed run with the checks that failed and the start of the answer (`failure_lines`, written for you), so you change the prompt, a tool or a case for a reason. An answer that holds private data is not printed.
 
 ## Check questions
 
@@ -159,9 +167,18 @@ explanation: >-
   rate can pass while one case gets worse, so the cases are also compared with a baseline (find_regressions).
 ```
 
+```question
+id: unknown-order
+prompt: The tool's error for an unknown order says only that it was not found and to check the id. Why does it not list the orders that exist, which would help the model correct itself?
+answer: A list of real ids gives a small model something else to answer about, so it may describe one of those orders instead of saying that the order was not found, which is a made-up answer. In a real shop the list would also show one customer the orders of other customers.
+explanation: >-
+  An error message is text that the model reads and acts on, like any tool result. A helpful error says what went wrong and what
+  to do next without handing over data that the question did not ask for. The test checks that the message names no order.
+```
+
 ## Hands-on
 
-Open **Your code**. This lesson has two more files in the folder: `golden_set.json` is the golden set (read it first, it is short) and `pytest.ini` keeps the starter's output short. In `main.py`, the settings (`MODEL_NAME`, `GOLDEN_PATH`, `ORDERS`, `RETURN_WINDOW_DAYS`, `OFF_TOPIC_ANSWER`, `SYSTEM_PROMPT`, `RECURSION_LIMIT`, `RUNS_PER_CASE`, `MIN_PASS_RATE`, `REGRESSION_TOLERANCE`, `RUBRIC_MIN`, `RUBRIC_MAX`, `RUBRIC_PASS_SCORE`, `JUDGE_PROMPT`, `SENSITIVE_DETECTORS`, `CASE_KEYS`, `FILE_KEYS`), `make_model`, the classes (`GoldenCase`, `GoldenSet`, `BotReply`, `Check`, `RunResult`, `JudgeError`, `EvalFailedError`), the shop's `can_return`, `order_status`, `return_check`, `make_tools`, `make_bot`, `ask_bot`, `rubric_prompt`, `percent_pair` (which writes two percentages so that they differ) and the helpers of `SENSITIVE_DETECTORS` (`luhn_valid`, `has_phone_number` and `has_card_number`) are written for you. Write fifteen functions. The tests are the specification, so read `test_main.py` first: it is also the example of how to test an LLM app, and the comments above each group of tests name the layer. Read the comment above each function too.
+Open **Your code**. This lesson has two more files in the folder: `golden_set.json` is the golden set (read it first, it is short) and `pytest.ini` keeps the starter's output short. In `main.py`, the settings (`MODEL_NAME`, `GOLDEN_PATH`, `ORDERS`, `RETURN_WINDOW_DAYS`, `OFF_TOPIC_ANSWER`, `SYSTEM_PROMPT`, `RECURSION_LIMIT`, `RUNS_PER_CASE`, `MIN_PASS_RATE`, `REGRESSION_TOLERANCE`, `RUBRIC_MIN`, `RUBRIC_MAX`, `RUBRIC_PASS_SCORE`, `JUDGE_PROMPT`, `SENSITIVE_DETECTORS`, `CASE_KEYS`, `FILE_KEYS`), `make_model`, the classes (`GoldenCase`, `GoldenSet`, `BotReply`, `Check`, `RunResult`, `JudgeError`, `EvalFailedError`), the shop's `can_return`, `ORDER_ID_SHAPE`, `order_status`, `return_check`, `make_tools`, `make_bot`, `ask_bot`, `rubric_prompt`, `percent_pair` (which writes two percentages so that they differ), `clean_order_id`, `failure_lines` and the helpers of `SENSITIVE_DETECTORS` (`luhn_valid`, `has_phone_number` and `has_card_number`) are written for you. Write fifteen functions. The tests are the specification, so read `test_main.py` first: it is also the example of how to test an LLM app, and the comments above each group of tests name the layer. Read the comment above each function too.
 
 The scorers (layer 1) and the judge's reply (layer 3):
 
@@ -189,10 +206,10 @@ Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` 
 python main.py
 ```
 
-It asks every question of the golden set three times, prints the pass rate of each case and of the whole run, and exits with an error if the rate is below the bar. Try these:
+It asks every question of the golden set three times, prints the pass rate of each case, a line for each failed run with the checks that failed and the start of its answer, and the pass rate of the whole run, and exits with an error if the rate is below the bar. Try these:
 
 - Run it twice. Do the rates change? A case that moves between 3 of 3 and 2 of 3 is flaky.
-- In `SYSTEM_PROMPT`, delete the sentence `Use the tools to look up orders and to check whether an item can be returned.` and run it again. Which cases fall, and which check (the phrase or the tool) fails first? Print `result.checks` from `evaluate` to see.
+- In `SYSTEM_PROMPT`, delete the sentence `Use the tools to look up orders and to check whether an item can be returned.` and run it again. Which cases fall, and which check (the phrase or the tool) fails first? The lines that start with `failed:` say.
 - Change `MIN_PASS_RATE` to `1.0` and run it again. A small model rarely reaches it.
 - Save the printed rates as a baseline dictionary, change the prompt, and call `find_regressions(baseline, results)` to list the cases that fell.
 - In `golden_set.json`, add a case with an email address in its question. `load_golden_set` refuses the file, and the message names the case by its number, the field and the kind, not the address. Take it out again.

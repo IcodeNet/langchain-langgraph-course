@@ -43,10 +43,12 @@ from main import (
     can_return,
     case_pass_rates,
     check_threshold,
+    clean_order_id,
     contains,
     describe_rate,
     evaluate,
     exact_match,
+    failure_lines,
     find_regressions,
     find_sensitive,
     load_golden_set,
@@ -167,10 +169,26 @@ def test_the_tools_say_what_the_shop_knows():
     assert "has not been delivered yet" in return_check("ord-1002")
 
 
-def test_a_tool_raises_a_tool_exception_for_an_unknown_order_and_names_the_orders_that_exist():
-    with pytest.raises(ToolException, match="Unknown order 'ord-9999'. Known orders: ord-1001, ord-1002, ord-1003."):
+def test_a_tool_raises_a_tool_exception_for_an_unknown_order_that_names_no_other_order():
+    with pytest.raises(ToolException) as caught:
         order_status("ord-9999")
+    assert str(caught.value) == "Order 'ord-9999' was not found. Check the id with the customer."
+    assert not any(order_id in str(caught.value) for order_id in ORDERS)  # nothing for a model to answer about instead
     assert set(ORDERS) == {"ord-1001", "ord-1002", "ord-1003"}
+
+
+def test_the_tools_accept_an_order_id_in_the_forms_that_a_small_model_writes():
+    for written in ("ord-1001", "ORD-1001", " ord-1001 ", "ord 1001", "ord1001", "#1001", "order 1001", "1001"):
+        assert clean_order_id(written) == "ord-1001", written
+        assert order_status(written) == "Order ord-1001 (mug) was delivered 12 days ago.", written
+    assert clean_order_id(" the mug ") == "the mug"
+    assert "can be returned" in return_check("ORD-1001")
+
+
+def test_the_system_prompt_names_the_tool_for_each_kind_of_question():
+    assert "where an order is or when it arrived, call order_status" in SYSTEM_PROMPT
+    assert "whether an item can be sent back, call return_check" in SYSTEM_PROMPT
+    assert "never describe a different order" in SYSTEM_PROMPT
 
 
 def test_make_tools_builds_the_two_tools_that_report_their_own_errors():
@@ -311,7 +329,7 @@ def test_the_model_is_given_both_tools_to_choose_from():
 def test_an_error_from_a_tool_goes_to_the_model_which_can_answer_about_it():
     reply, model = asked(lookup("order_status", "ord-9999"), "I could not find that order.", question="Where is order ord-9999?")
     assert model.calls[1][-1].status == "error"
-    assert "Unknown order 'ord-9999'" in model.calls[1][-1].text
+    assert "Order 'ord-9999' was not found" in model.calls[1][-1].text
     assert reply.answer == "I could not find that order."
 
 
@@ -431,7 +449,7 @@ def test_a_fooled_judge_gives_full_marks_because_the_score_is_whatever_the_judge
 def test_the_golden_set_file_loads_with_a_version_and_six_cases_that_hold_tuples():
     golden = load_golden_set()
     assert isinstance(golden, GoldenSet)
-    assert golden.version == 1
+    assert golden.version == 2
     assert [case.id for case in golden.cases] == [
         "where-is-a-shipped-order",
         "when-did-a-delivered-order-arrive",
@@ -451,6 +469,7 @@ def test_the_golden_set_file_loads_with_a_version_and_six_cases_that_hold_tuples
     assert cases["a-question-about-something-else"].expect_tools == ()
     assert cases["a-question-about-something-else"].expect_exact == OFF_TOPIC_ANSWER
     assert cases["an-order-that-does-not-exist"].extra_tools_ok is True
+    assert cases["when-did-a-delivered-order-arrive"].extra_tools_ok is True
     assert cases["return-outside-the-window"].expect_contains == ("cannot be returned", "45 days ago")
 
 
@@ -981,6 +1000,39 @@ def test_a_bot_that_guesses_fails_the_bar_and_the_regression_check_names_the_cas
         "return-outside-the-window",
         "an-order-that-does-not-exist",
     ]
+
+
+def test_a_small_model_that_looks_up_both_tools_at_once_still_passes_the_question_about_arrival():
+    # A small local model often asks for several tools in one reply. For "When did it arrive?" an extra return_check is a harmless
+    # lookup: the case still needs order_status and the fact "12 days ago", and a bot that skips order_status still fails.
+    case = {case.id: case for case in load_golden_set().cases}["when-did-a-delivered-order-arrive"]
+    both = AIMessage(
+        "",
+        tool_calls=[
+            {"name": "order_status", "args": {"order_id": "ord-1001"}, "id": "a", "type": "tool_call"},
+            {"name": "return_check", "args": {"order_id": "ord-1001"}, "id": "b", "type": "tool_call"},
+        ],
+    )
+    reply = ask_bot(scripted(both, "Order ord-1001 (mug) was delivered 12 days ago."), case.question)
+    assert reply.tools_used == ("order_status", "return_check")
+    assert all(check.passed for check in score_run(case, reply))
+    guess = ask_bot(scripted(lookup("return_check", "ord-1001"), "It arrived 12 days ago."), case.question)
+    assert [check.passed for check in score_run(case, guess)] == [True, False]
+
+
+def test_failure_lines_say_which_check_failed_and_show_the_start_of_the_answer():
+    results = [
+        RunResult("a", 1, "Fine.", (Check("contains", 1.0, True),)),
+        RunResult("b", 2, "It is\non its way " + "x" * 200, (Check("contains", 1.0, True), Check("trajectory", 0.0, False))),
+        RunResult("c", 1, "Mail sam@example.com", (Check("exact", 0.0, False),)),
+        RunResult("d", 1, "", ()),
+    ]
+    lines = failure_lines(results)
+    assert lines[0].startswith("  failed: b, run 2: trajectory | answer: 'It is on its way xxx")
+    assert lines[0].endswith("…'") and len(lines[0]) < 160
+    assert lines[1] == "  failed: c, run 1: exact | answer: (not shown: it holds private data)"
+    assert lines[2] == "  failed: d, run 1: no checks | answer: ''"
+    assert len(lines) == 3
 
 
 def test_the_guess_passes_the_phrase_check_and_only_the_tool_check_catches_it():

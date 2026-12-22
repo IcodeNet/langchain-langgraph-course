@@ -81,7 +81,7 @@ There is no hands-on in this step. `notes.md` is yours to fill in.
 ### 1.13 · Testing and evaluation
 
 - **The problem.** A real model can word the same answer differently each time and nothing crashes when it gets worse, so ordinary tests are not enough.
-- **Our approach.** Tests in layers with fake models, a golden set kept as data, scorers for exact match, phrases, tool-call trajectories and a judged rubric, several runs per question, and a pass rate with a bar.
+- **Our approach.** Tests in layers with fake models, a golden set kept as data, scorers for exact match, phrases, tool-call trajectories and a judged rubric, several runs per question, a pass rate with a bar, and a line for each failed run that says which check failed. The cases check facts and the tools that matter rather than one wording, and the tools accept an order id as a small model writes it, so a small local model is measured on what it got right without lowering the bar.
 - **In production?** The golden set grows from real questions (with personal data removed), the evaluation runs before every change to a prompt, a tool or a model, and the bar is set from measured results rather than chosen by hand.
 
 ### 1.14 · Observability
@@ -99,7 +99,7 @@ There is no hands-on in this step. `notes.md` is yours to fill in.
 ### 1.16 · Capstone
 
 - **The problem.** The parts are safe on their own, but most real faults hide in the seams where one part hands work to another.
-- **Our approach.** One graph with five nodes: memory filed under the customer's id, tools whose customer id is injected by the program, a refund node that checks the amount and the return window, pauses above £50 and pays last, a stop rule backed by a recursion limit, a golden set with four checks and a floor for each case, and a redacted trace.
+- **Our approach.** One graph with five nodes: memory filed under the customer's id, tools whose customer id is injected by the program, a refund node that checks the amount and the return window (no amount means the whole order, so the model never needs the price), pauses above £50 and pays last, a stop rule backed by a recursion limit, a golden set with four checks and a floor for each case, and a redacted trace.
 - **In production?** The memories move to a database, customers sign in, payments carry a key that makes a repeated request do nothing, traces go to a tracing service, and the bot is measured with a real model before every change. Lesson 16's "What to do next" lists each of these.
 
 ## Check questions
