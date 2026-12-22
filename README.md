@@ -8,6 +8,30 @@ The 16 lessons build from a first model call to a capstone: a support agent that
 
 > **Liked the course? We run it as a training workshop for your team.** The iCode team teaches it as a two-day training workshop, led by the team, on your own machines. We also offer a fixed-price **AI Engineering Assurance Audit** of an AI system you already run (from £4,500 + VAT, the UK sales tax), with a [sample report](https://icode.net/ai-assurance/sample-report/) you can read first. See [icode.net/training](https://icode.net/training/) and [icode.net/ai-assurance](https://icode.net/ai-assurance/), or write to [byron@icode.net](mailto:byron@icode.net).
 
+## What it looks like
+
+These are real captures of the course as it runs today in Icode Workshop, in a browser window 1,600 pixels wide.
+
+![The course home page: the list of 16 lessons and the recap in Module 1, each with a circle that fills in as you finish it, and a Start the course button.](docs/screenshots/course-home-modules-and-lessons.webp)
+
+*The course home: every lesson in order, with your progress beside each one.*
+
+![Lesson 4, Tools and tool calling: the lesson text on the left and, on the right, the workbench with the starter code in main.py and a Run tests button.](docs/screenshots/lesson-04-beside-its-workspace.webp)
+
+*A lesson beside its workbench: you read on the left and write your code on the right.*
+
+![Lesson 5, The first agent, after the step's code is complete: the Test results panel says Tests passing, and the step's badge reads Your code: passing.](docs/screenshots/lesson-05-tests-passing.webp)
+
+*A step's tests passing: the tests use fake models, so they need no model, no API key and no network.*
+
+![A check question in lesson 4 answered correctly: answer B is marked as the correct answer, and a Why section explains that a model only writes messages and your program runs the tool.](docs/screenshots/lesson-04-check-question-answered.webp)
+
+*A check question answered: each answer comes with an explanation of why it is right.*
+
+![Lesson 16, the capstone: the lesson explains the support agent you build from the earlier lessons, beside the starter code that wires it together.](docs/screenshots/lesson-16-capstone.webp)
+
+*The capstone, lesson 16: one support agent that brings together retrieval, tools, memory and human approval.*
+
 ## The lessons
 
 All 16 lessons are written. The outline, with each lesson's learning goal, is kept in [`course/outline/`](course/outline/README.md).
