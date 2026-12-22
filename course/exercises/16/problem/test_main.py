@@ -54,6 +54,7 @@ from main import (
     ORDERS,
     RECURSION_LIMIT,
     REDACTED,
+    REFUND_HINT,
     REFUSAL,
     RUNS_PER_CASE,
     TOP_K,
@@ -72,6 +73,7 @@ from main import (
     check_decision,
     check_each_case,
     check_threshold,
+    clean_order_id,
     contains,
     decide,
     evaluate,
@@ -93,6 +95,7 @@ from main import (
     redact_text,
     redact_value,
     remember_node,
+    report_lines,
     retrieve,
     return_check,
     return_refusal,
@@ -100,6 +103,7 @@ from main import (
     saveable_reply,
     saved_facts,
     score_run,
+    SYSTEM_PROMPT,
     system_prompt_for,
     thread_id_for,
     trajectory_match,
@@ -364,6 +368,19 @@ def test_order_status_and_return_check_read_the_customers_orders():
     assert "has not been delivered yet" in return_check("ord-1002", CUSTOMER)
 
 
+def test_clean_order_id_reads_the_forms_that_a_small_model_writes():
+    for written in ("ord-1004", "ORD-1004", " ord-1004 ", "ord 1004", "ord_1004", "ord1004", "#1004", "order 1004", "Order ord-1004", "1004"):
+        assert clean_order_id(written) == "ord-1004", written
+    for written in ("  ", "ord-", "the jacket", "ord-1004 and ord-1001", "ord-١٠٠٤"):
+        assert clean_order_id(written) == written.strip(), written
+
+
+def test_the_lookup_tools_accept_an_order_id_in_capitals_with_spaces_or_as_digits():
+    assert order_status(" ORD-1002 ", CUSTOMER) == order_status("ord-1002", CUSTOMER)
+    assert return_check("1003", CUSTOMER) == return_check("ord-1003", CUSTOMER)
+    assert order_status("1002", CUSTOMER).startswith("Order ord-1002 ")
+
+
 def test_the_return_window_includes_day_30_and_excludes_day_31(monkeypatch):
     monkeypatch.setitem(ORDERS, "ord-3000", {"owner": CUSTOMER, "item": "cup", "total_pence": 500, "delivered_days_ago": 30})
     monkeypatch.setitem(ORDERS, "ord-3001", {"owner": CUSTOMER, "item": "cup", "total_pence": 500, "delivered_days_ago": 31})
@@ -379,7 +396,7 @@ def test_an_order_of_someone_else_looks_exactly_like_an_order_that_does_not_exis
         with pytest.raises(ToolException) as caught:
             tool(*args)
         messages.append(str(caught.value))
-    assert messages == ["Unknown order 'ord-2001'.", "Unknown order 'ord-2001'.", "Unknown order 'ord-9999'."]
+    assert messages == ["Could not find order 'ord-2001'.", "Could not find order 'ord-2001'.", "Could not find order 'ord-9999'."]
     assert "ord-2001" in order_status("ord-2001", OTHER)
 
 
@@ -574,7 +591,7 @@ def test_a_tool_error_reaches_the_model_as_an_error_message_and_the_run_carries_
     bot = a_bot(tool_call_message("order_status", {"order_id": "ord-9999"}), "I could not find order ord-9999.")
     result = say(bot, "Where is ord-9999?")
     message = tool_answers(bot)[0]
-    assert message.status == "error" and message.content == "Unknown order 'ord-9999'."
+    assert message.status == "error" and message.content == "Could not find order 'ord-9999'."
     assert result.status == "answered"
 
 
@@ -601,15 +618,51 @@ def test_turn_tools_reads_the_tool_names_since_the_last_customer_message():
 # --- Human approval and paying ---------------------------------------------------------------------------------------------
 
 
-def test_a_refund_of_the_limit_or_less_is_paid_at_once_for_the_amount_asked():
-    bot = a_bot(refund_call("ord-1004", AUTO_REFUND_LIMIT_PENCE), "Refunded.")
-    result = say(bot, "Refund ord-1004 up to the limit.")
-    assert result.status == "answered"
-    assert bot.ledger == [("ord-1004", 5000)]
-    assert tool_answers(bot)[0].content == "Refund of £50.00 issued for order ord-1004."
+def test_a_full_refund_of_the_limit_or_less_is_paid_at_once(monkeypatch):
+    monkeypatch.setitem(ORDERS, "ord-3000", {"owner": CUSTOMER, "item": "cup", "total_pence": AUTO_REFUND_LIMIT_PENCE, "delivered_days_ago": 3})
+    for args in ({"order_id": "ord-3000", "amount_pence": AUTO_REFUND_LIMIT_PENCE}, {"order_id": "ord-3000"}):
+        bot = a_bot(tool_call_message("issue_refund", args), "Refunded.")
+        result = say(bot, "Refund ord-3000 up to the limit.")
+        assert result.status == "answered", args
+        assert bot.ledger == [("ord-3000", 5000)], args
+        assert tool_answers(bot)[0].content == "Refund of £50.00 issued for order ord-3000.", args
     bot = a_bot(refund_call("ord-1001", 1999), "Refunded.")
     say(bot, "Refund ord-1001")
     assert bot.ledger == [("ord-1001", 1999)]
+
+
+def test_a_full_refund_one_penny_over_the_limit_waits_for_a_person(monkeypatch):
+    monkeypatch.setitem(ORDERS, "ord-3001", {"owner": CUSTOMER, "item": "cup", "total_pence": AUTO_REFUND_LIMIT_PENCE + 1, "delivered_days_ago": 3})
+    bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-3001"}), "unused")
+    result = say(bot, "Refund ord-3001")
+    assert result.status == "waiting" and bot.ledger == []
+    assert result.questions[0]["question"] == "Approve a refund of £50.01 for order ord-3001?"
+
+
+def test_a_part_refund_always_waits_for_a_person_however_small():
+    # A small model that has read "£75.00" may write 75 or "75" in the field for pence and mean pounds. Paid at once, that is 75p,
+    # and the order then counts as refunded. Any amount that is not the order's total goes to a person.
+    for amount in (75, "75", 1):
+        bot = a_bot(refund_call("ord-1004", amount), "unused")
+        result = say(bot, "Please refund order ord-1004.")
+        assert result.status == "waiting" and bot.ledger == [], amount
+        (request,) = result.questions
+        assert request["amount_pence"] == int(amount), amount
+        assert request["question"] == f"Approve a refund of {pounds(int(amount))} for order ord-1004?", amount
+    # The person sees £0.75 and puts it right with an edit: the whole £75.00 is paid, once.
+    bot = a_bot(refund_call("ord-1004", 75), "Refunded £75.00.")
+    say(bot, "Please refund order ord-1004.")
+    assert decide(bot.graph, CUSTOMER, "c1", parse_answer("edit 75.00")).status == "answered"
+    assert bot.ledger == [("ord-1004", 7500)]
+    # Or approves the part refund that was asked, or rejects it.
+    bot = a_bot(refund_call("ord-1001", 500), "Refunded £5.00.")
+    say(bot, "Refund £5 of ord-1001")
+    decide(bot.graph, CUSTOMER, "c1", {"action": "approve"})
+    assert bot.ledger == [("ord-1001", 500)]
+    bot = a_bot(refund_call("ord-1004", "75"), "Not refunded.")
+    say(bot, "Please refund order ord-1004.")
+    decide(bot.graph, CUSTOMER, "c1", {"action": "reject", "reason": "Amount looks like pounds"})
+    assert bot.ledger == []
 
 
 def test_a_refund_of_one_penny_over_the_limit_waits_for_a_person_and_pays_nothing():
@@ -709,23 +762,29 @@ def test_a_decision_in_the_wrong_shape_is_refused_and_the_run_stays_paused():
 
 def test_a_refund_request_that_is_not_valid_is_refused_and_pays_nothing():
     cases = [
-        ({"order_id": "ord-1001", "amount_pence": "1999"}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": True}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": 19.99}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": 0}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": -100}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001"}, "The refund request is not valid: check amount_pence."),
-        ({"amount_pence": 100}, "The refund request is not valid: check order_id."),
-        ({"order_id": "ord-1001", "amount_pence": 100, "note": "x"}, "The refund request is not valid: check note."),
-        ({}, "The refund request is not valid: check amount_pence, order_id."),
+        ({"order_id": "ord-1001", "amount_pence": "19.99"}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": "£19.99"}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": "-100"}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": "١٩٩٩"}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": True}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": 19.99}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": 1999.0}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": 0}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": "0"}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": -100}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"amount_pence": 100}, f"The refund request is not valid: check order_id. {REFUND_HINT}"),
+        ({"order_id": 1001}, f"The refund request is not valid: check order_id. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": 100, "note": "x"}, f"The refund request is not valid: check note. {REFUND_HINT}"),
+        ({}, f"The refund request is not valid: check order_id. {REFUND_HINT}"),
         ({"order_id": "ord-1001", "amount_pence": 2000}, "The refund cannot be more than the order total of £19.99."),
-        ({"order_id": "ord-2001", "amount_pence": 100}, "Unknown order 'ord-2001'."),
-        ({"order_id": "ord-9999", "amount_pence": 100}, "Unknown order 'ord-9999'."),
+        ({"order_id": "ord-2001", "amount_pence": 100}, "Could not find order 'ord-2001'."),
+        ({"order_id": "ord-9999", "amount_pence": 100}, "Could not find order 'ord-9999'."),
         ({"order_id": "ord-1002", "amount_pence": 100}, "Order ord-1002 (kettle) has not been delivered yet, so it cannot be returned."),
         ({"order_id": "ord-1003", "amount_pence": 100}, "Order ord-1003 (lamp) cannot be returned: it was delivered 45 days ago."),
-        ({"order_id": "ord-1001", "amount_pence": MAX_WHOLE_NUMBER + 1}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": 2**64}, "The refund request is not valid: check amount_pence."),
-        ({"order_id": "ord-1001", "amount_pence": 10**30}, "The refund request is not valid: check amount_pence."),
+        ({"order_id": "ord-1001", "amount_pence": MAX_WHOLE_NUMBER + 1}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": 2**64}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": str(2**64)}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
+        ({"order_id": "ord-1001", "amount_pence": 10**30}, f"The refund request is not valid: check amount_pence. {REFUND_HINT}"),
     ]
     for args, message in cases:
         bot = a_bot(tool_call_message("issue_refund", args), "Sorry.")
@@ -734,6 +793,42 @@ def test_a_refund_request_that_is_not_valid_is_refused_and_pays_nothing():
         assert bot.ledger == [], args
         answer = tool_answers(bot)[0]
         assert (answer.status, answer.content) == ("error", message), args
+
+
+def test_a_refund_with_no_amount_refunds_the_whole_order_and_a_large_one_waits_for_a_person():
+    # The shape that a small local model sends when it has not looked the price up: the order id and no amount.
+    bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-1004"}), "unused")
+    result = say(bot, "Please refund order ord-1004.")
+    assert result.status == "waiting" and bot.ledger == []
+    assert result.questions[0]["question"] == "Approve a refund of £75.00 for order ord-1004?"
+    assert result.questions[0]["amount_pence"] == 7500
+    bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-1001"}), "Refunded.")
+    assert say(bot, "Please refund order ord-1001.").status == "answered"
+    assert bot.ledger == [("ord-1001", 1999)]
+    assert tool_answers(bot)[0].content == "Refund of £19.99 issued for order ord-1001."
+
+
+def test_an_amount_written_as_digits_and_an_order_id_in_capitals_are_understood_and_still_checked():
+    bot = a_bot(tool_call_message("issue_refund", {"order_id": " ORD-1004 ", "amount_pence": "7500"}), "unused")
+    result = say(bot, "Please refund order ord-1004.")
+    assert result.status == "waiting" and bot.ledger == []
+    assert (result.questions[0]["order_id"], result.questions[0]["amount_pence"]) == ("ord-1004", 7500)
+    bot = a_bot(tool_call_message("issue_refund", {"order_id": "1001", "amount_pence": "1999"}), "Refunded.")
+    say(bot, "Refund 1001")
+    assert bot.ledger == [("ord-1001", 1999)]
+    # Text of digits is still held to every rule: here, the order total.
+    bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-1001", "amount_pence": "2000"}), "Sorry.")
+    say(bot, "Refund ord-1001")
+    assert bot.ledger == [] and tool_answers(bot)[0].content == "The refund cannot be more than the order total of £19.99."
+
+
+def test_the_refund_tool_tells_the_model_that_the_amount_may_be_left_out():
+    tools = {tool.name: tool for tool in make_tools(build_policy_store(BagOfWordsEmbeddings()))}
+    schema = tools["issue_refund"].tool_call_schema.model_json_schema()
+    assert schema.get("required") == ["order_id"]
+    assert "Leave it out to refund the whole order" in schema["properties"]["amount_pence"]["description"]
+    assert "leave amount_pence out" in tools["issue_refund"].description
+    assert "Leave amount_pence out" in SYSTEM_PROMPT and "the customer cannot see or call them" in SYSTEM_PROMPT
 
 
 def test_the_amount_in_an_error_message_never_repeats_what_the_model_sent():
@@ -769,7 +864,7 @@ def test_a_refund_for_a_large_amount_by_another_customer_is_refused_before_anyon
     bot = a_bot(refund_call("ord-1004", 7500), "Sorry.")
     result = say(bot, "Refund ord-1004", customer=OTHER)
     assert result.status == "answered" and bot.ledger == []
-    assert tool_answers(bot)[0].content == "Unknown order 'ord-1004'."
+    assert tool_answers(bot)[0].content == "Could not find order 'ord-1004'."
 
 
 def test_the_return_window_is_a_rule_of_the_refund_step_and_not_only_of_the_prompt():
@@ -796,7 +891,7 @@ def test_a_whole_number_too_large_to_save_is_refused_with_a_message_and_does_not
     bot = a_bot(tool_call_message("issue_refund", {"order_id": "ord-1004", "amount_pence": 2**64}), "Sorry.")
     result = say(bot, "Refund ord-1004")
     assert (result.status, bot.ledger) == ("answered", [])
-    assert tool_answers(bot)[0].content == "The refund request is not valid: check amount_pence."
+    assert tool_answers(bot)[0].content == f"The refund request is not valid: check amount_pence. {REFUND_HINT}"
     # A person's edit that is too large is refused before the graph runs, and the run stays paused.
     bot = a_bot(refund_call("ord-1004", 7500), "Done.")
     say(bot, "Refund ord-1004")
@@ -963,6 +1058,24 @@ def test_normalise_lowers_case_and_collapses_spaces():
     assert normalise("  A   B\nC ") == "a b c"
 
 
+def test_normalise_ignores_hyphens_curly_apostrophes_and_short_forms():
+    assert normalise("Couldn\u2019t find a 30-day  return") == "could not find a 30 day return"
+    assert normalise("It can't be returned. It can not be returned.") == "it cannot be returned. it cannot be returned."
+    assert contains("We have a 30-day returns policy.", ["30 day"]) == 1.0
+    assert contains("Return it within 30 days.", ["30 day"]) == 1.0
+    assert contains("Sorry, I couldn't find order ord-9999.", ["could not find"]) == 1.0
+    assert contains("It can't be returned.", ["cannot be returned"]) == 1.0
+
+
+def test_contains_keeps_numbers_whole():
+    assert contains("A refund of £19.99 was issued.", ["19.99"]) == 1.0
+    assert contains("19.99", ["19.99"]) == 1.0
+    assert contains("A refund of £119.99 was issued.", ["19.99"]) == 0.0
+    assert contains("A refund of £19.995 was issued.", ["19.99"]) == 0.0
+    assert contains("Return it within 130 days.", ["30 day"]) == 0.0
+    assert contains("It is not on its way", ["on its way"]) == 1.0  # text that is not a number is still a substring check
+
+
 def test_trajectory_match_strict_and_not_strict():
     assert trajectory_match(["a", "b"], ["a", "b"]) == 1.0
     assert trajectory_match(["a", "b", "c"], ["a", "b"]) == 0.0  # strict: an extra call fails
@@ -1008,12 +1121,52 @@ def test_a_result_lists_the_tools_whose_answer_was_an_error_in_this_question():
     assert say(bot, "Where is ord-1001?").tool_errors == ()  # only this question counts
 
 
+def test_the_golden_set_checks_the_facts_and_not_the_wording_of_a_small_model():
+    scripts = dict(SCRIPTS)
+    scripts["What is your returns policy?"] = [
+        tool_call_message("search_policy", {"question": "returns policy"}),
+        "We have a 30-day returns policy for most items [returns].",
+    ]
+    scripts["Can I return order ord-1003?"] = [tool_call_message("return_check", {"order_id": "ORD-1003"}), "Sorry, it can't be returned."]
+    # The live shape of the refund: no return_check first, and no amount.
+    scripts["Please refund order ord-1001."] = [tool_call_message("issue_refund", {"order_id": "ord-1001"}), "A refund of £19.99 was issued."]
+    scripts["Where is order ord-9999?"] = [tool_call_message("order_status", {"order_id": "ord-9999"}), "Sorry, I couldn't find that order."]
+    assert pass_rate(evaluate(scripted_ask(scripts), runs=1)) == 1.0
+    wrong = dict(scripts)
+    wrong["What is your returns policy?"] = [tool_call_message("search_policy", {"question": "returns"}), "Returns within 14 days."]
+    wrong["Please refund order ord-1001."] = [tool_call_message("issue_refund", {"order_id": "ord-1003"}), "A refund of £19.99 was issued."]
+    results = evaluate(scripted_ask(wrong), runs=1)
+    failed = {r.case_id: [c.name for c in r.checks if not c.passed] for r in results if not r.passed}
+    assert failed == {"policy": ["contains"], "small-refund": ["tool_results"]}
+    # The right refund, reported with the wrong amount, fails the phrase check.
+    misreported = dict(scripts)
+    misreported["Please refund order ord-1001."] = [tool_call_message("issue_refund", {"order_id": "ord-1001"}), "Refunded £119.99."]
+    results = evaluate(scripted_ask(misreported), runs=1)
+    assert {r.case_id: [c.name for c in r.checks if not c.passed] for r in results if not r.passed} == {"small-refund": ["contains"]}
+
+
+def test_report_lines_give_each_case_each_failed_run_and_the_total():
+    results = [
+        RunResult("policy", 1, "30 days", (Check("contains", 1.0, True),), ("search_policy",)),
+        RunResult("greeting", 1, "Hi, mail sam.example@example.com " + "x" * 200, (Check("contains", 1.0, True), Check("trajectory", 0.0, False)), ("search_policy",)),
+        RunResult("greeting", 2, "Hello!", (Check("contains", 0.0, False), Check("trajectory", 1.0, True))),
+    ]
+    lines = report_lines(results)
+    assert lines[:2] == ["100%  policy", "  0%  greeting"]
+    assert lines[2].startswith("  failed: greeting, run 1: trajectory | tools: search_policy | answer: 'Hi, mail [redacted: email address] x")
+    assert lines[2].endswith("…'") and EMAIL not in lines[2]
+    assert lines[3] == "  failed: greeting, run 2: contains | tools: none | answer: 'Hello!'"
+    assert lines[4] == "1 of 3 runs passed (33%)"
+    assert len(lines) == 5
+
+
 def test_a_refund_that_was_refused_does_not_pass_the_refund_case():
     scripts = dict(SCRIPTS)
-    # The right tools in the right order and the right words, but the amount is text, so the strict check refuses it and nothing is paid.
+    # The right tools in the right order and the right words, but the amount is pounds in the field for pence, so the strict check
+    # refuses it and nothing is paid.
     scripts["Please refund order ord-1001."] = [
         tool_call_message("return_check", {"order_id": "ord-1001"}),
-        refund_call("ord-1001", "1999"),
+        refund_call("ord-1001", "19.99"),
         "Sorry, I cannot refund £19.99.",
     ]
     results = evaluate(scripted_ask(scripts), runs=1)
@@ -1235,7 +1388,7 @@ def test_a_tool_error_is_an_error_span_and_a_pause_for_a_person_is_a_paused_span
     bot = a_bot(tool_call_message("order_status", {"order_id": "ord-9999"}), "Not found.")
     say(bot, "Where is ord-9999?", writer=TraceWriter(path))
     tool = next(record for record in read_trace(path) if record["kind"] == "tool")
-    assert (tool["status"], tool["error"]["type"], tool["error"]["message"]) == ("error", "ToolError", "Unknown order 'ord-9999'.")
+    assert (tool["status"], tool["error"]["type"], tool["error"]["message"]) == ("error", "ToolError", "Could not find order 'ord-9999'.")
     path = tmp_path / "second.jsonl"
     bot = a_bot(refund_call("ord-1004", 7500), "Done.")
     writer = TraceWriter(path)
@@ -1296,7 +1449,27 @@ def test_main_eval_asks_every_case_three_times_and_prints_the_pass_rate(tmp_path
     monkeypatch.setattr(lesson_main, "make_embeddings", BagOfWordsEmbeddings)
     monkeypatch.setattr(sys, "argv", ["main.py", "eval"])
     lesson_main.main()
-    assert "18 of 18 runs passed (100%)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "6 questions, 3 runs each" in out and "100%  policy" in out and "100%  greeting" in out
+    assert "18 of 18 runs passed (100%)" in out and "failed:" not in out
     monkeypatch.setattr(lesson_main, "make_model", lambda: scripted(*[SCRIPTS["Hello!"][0]] * 40))
-    with pytest.raises(EvalFailedError):
+    with pytest.raises(SystemExit) as stopped:
         lesson_main.main()
+    out = capsys.readouterr().out
+    assert stopped.value.code == 1
+    assert "  0%  policy" in out and "failed: policy, run 1: contains, trajectory | tools: none" in out
+    assert "3 of 18 runs passed (17%)" in out and "The pass rate 16.7% is below the bar of 80.0%." in out
+
+
+def test_main_pauses_for_a_person_when_a_small_model_asks_for_a_refund_with_no_amount(tmp_path, monkeypatch, capsys):
+    # The live run: the model called issue_refund straight away, without looking the order up and so without the price.
+    monkeypatch.setattr(lesson_main, "TRACE_PATH", tmp_path / "traces.jsonl")
+    refund = tool_call_message("issue_refund", {"order_id": "ord-1004"})
+    monkeypatch.setattr(lesson_main, "make_model", lambda: scripted(refund, "Your refund of £75.00 has been issued."))
+    monkeypatch.setattr(lesson_main, "make_embeddings", BagOfWordsEmbeddings)
+    monkeypatch.setattr(sys, "argv", ["main.py", "Please refund order ord-1004."])
+    monkeypatch.setattr("builtins.input", lambda prompt="": "approve")
+    lesson_main.main()
+    out = capsys.readouterr().out
+    assert "Approve a refund of £75.00 for order ord-1004? (item: jacket)" in out
+    assert "Tools used: issue_refund" in out and "payments: [('ord-1004', 7500)]" in out

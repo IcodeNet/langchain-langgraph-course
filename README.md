@@ -118,11 +118,11 @@ CI (continuous integration: the checks GitHub runs on every change) never calls 
 bash scripts/live-run.sh
 ```
 
-An exit code of 0 in the report means the program ran to the end, not that the answer was good, so read the answers. A small local model may answer differently from one run to the next.
+An exit code of 0 in the report means the program ran to the end, not that the answer was good, so read the answers. A small local model may answer differently from one run to the next. The reports are kept in [`docs/live-runs/`](docs/live-runs/), for example the [run of 22 December 2026](docs/live-runs/live-run-2026-12-22-1338.md) with `llama3.2`. Lessons 13 and 16 print a line for each failed evaluation run, with the checks that failed, so a report shows why a case fails as well as how often.
 
 ## Reporting a problem
 
-In the workshop, the flag in each step header (**Report a problem with this step**) opens a new issue with the step, track and versions filled in. You can also open one from the repository's **Issues** tab (the repository is private, so you need to be signed in with access to it). Never include keys, tokens or connection strings.
+In the workshop, the flag in each step header (**Report a problem with this step**) opens a new issue with the step, track and versions filled in. You can also open one from the repository's **Issues** tab (you need to be signed in to GitHub). Never include keys, tokens or connection strings.
 
 ## For authors
 
