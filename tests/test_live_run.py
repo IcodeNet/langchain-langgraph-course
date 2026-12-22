@@ -50,3 +50,46 @@ def test_a_lesson_title_comes_from_the_first_heading_of_its_readme(tmp_path):
     (tmp_path / "15" / "README.md").write_text("Intro\n\n# Running it as a service\n\nText\n", encoding="utf-8")
     assert live_run.lesson_title("15", tmp_path) == "Running it as a service"
     assert live_run.lesson_title("99", tmp_path) == "Lesson 99"
+
+
+def test_the_served_lesson_is_not_started_when_another_program_holds_its_port(monkeypatch):
+    import socket
+
+    holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    holder.bind(("127.0.0.1", 0))  # port 0 asks the computer for any free port
+    holder.listen()
+    monkeypatch.setattr(live_run, "SERVICE_PORT", holder.getsockname()[1])
+    started = []
+    monkeypatch.setattr(live_run.subprocess, "Popen", lambda *a, **k: started.append(a))
+    try:
+        result = live_run.run_service()
+    finally:
+        holder.close()
+    assert result["exit"] == "port busy"
+    assert "already using port" in result["stderr"]
+    assert started == []
+
+
+def test_the_run_exits_1_when_any_run_fails_and_0_when_all_pass(monkeypatch, tmp_path):
+    monkeypatch.setattr(live_run, "ROOT", tmp_path)
+    monkeypatch.setattr(live_run, "OUT_DIR", tmp_path / "live-runs")
+    monkeypatch.setattr(live_run, "ollama_models", lambda: ["llama3.2"])
+    monkeypatch.setattr(live_run, "build_plan", lambda: [("01", [], "demo"), ("02", [], "demo")])
+
+    def runs(codes):
+        answers = iter(codes)
+        return lambda lesson, args: {"lesson": lesson, "args": args, "exit": next(answers), "seconds": 0.1, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(live_run, "run", runs([0, 0]))
+    assert live_run.main() == 0
+    monkeypatch.setattr(live_run, "run", runs([0, 1]))
+    assert live_run.main() == 1
+
+
+def test_the_run_stops_with_a_clear_message_when_ollama_is_missing_or_has_no_models(monkeypatch, capsys):
+    monkeypatch.setattr(live_run, "ollama_models", lambda: None)
+    assert live_run.main() == 1
+    assert "does not answer" in capsys.readouterr().out
+    monkeypatch.setattr(live_run, "ollama_models", lambda: [])
+    assert live_run.main() == 1
+    assert "no models" in capsys.readouterr().out

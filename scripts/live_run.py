@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import platform
+import socket
 import subprocess
 import sys
 import time
@@ -55,7 +56,7 @@ def ollama_models() -> list[str] | None:
 
 
 def lesson_title(lesson: str, exercises: Path = EXERCISES) -> str:
-    """The lesson's title: the first heading of its README, or the folder name when there is none."""
+    """The lesson's title: the first heading of its README, or "Lesson NN" when there is none."""
     readme = exercises / lesson / "README.md"
     if readme.exists():
         for line in readme.read_text(encoding="utf-8").splitlines():
@@ -108,34 +109,51 @@ def run(lesson: str, args: list[str]) -> dict:
 
 
 SERVICE_LESSON = "15"  # "Running it as a service": the agent served over HTTP
+SERVICE_PORT = 8000  # the port lesson 15 listens on: the number that tells the computer which program a connection is for
+
+
+def port_in_use(port: int) -> bool:
+    """True when a program already accepts connections on 127.0.0.1 at this port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
 def run_service(lesson: str = SERVICE_LESSON) -> dict:
     """Lesson 15 serves the agent over HTTP: start it, ask one question on `POST /chat`, then stop it."""
     script = EXERCISES / lesson / "solution" / "main.py"
     started = time.monotonic()
+    # Another program on the port would answer in the lesson's place, so check before starting the lesson's server.
+    if port_in_use(SERVICE_PORT):
+        return {
+            "lesson": lesson,
+            "args": ["POST /chat"],
+            "exit": "port busy",
+            "seconds": 0.0,
+            "stdout": "",
+            "stderr": f"Another program is already using port {SERVICE_PORT}, so the lesson's server cannot start. Stop it, then run this again.",
+        }
     server = subprocess.Popen([sys.executable, str(script)], cwd=script.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     code, answer = "no answer", ""
     try:
         for _ in range(60):
             try:
-                urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2)
+                urllib.request.urlopen(f"http://127.0.0.1:{SERVICE_PORT}/health", timeout=2)
                 break
             except OSError:
                 time.sleep(1)
-        # If our server has already stopped (for example because another program holds port 8000), the answer on
-        # that port is not lesson 15's, so report the stop instead of asking.
         if server.poll() is not None:
-            raise OSError("the lesson's server stopped before it could answer; is another program using port 8000?")
+            raise OSError("the lesson's server stopped before it answered")
         request = urllib.request.Request(
-            "http://127.0.0.1:8000/chat",
+            f"http://127.0.0.1:{SERVICE_PORT}/chat",
             data=json.dumps({"thread_id": "live-1", "message": "Where is order ord-1002?"}).encode(),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             answer = response.read().decode()
-            code = 0
+        # A server that has stopped by now did not give this answer.
+        code = 0 if server.poll() is None else "server stopped"
     except OSError as error:
         answer = f"The request failed: {error}"
     finally:
@@ -199,7 +217,10 @@ def main() -> int:
         title = lesson_title(r["lesson"])
         lines.append(f"| {r['lesson']} | {title} | {' '.join(r['args']) or '(none)'} | {r['why']} | {r['exit']} | {r['seconds']} |")
     for r in results:
-        heading = f"## Lesson {r['lesson']}, {lesson_title(r['lesson'])} {' '.join(r['args'])}".rstrip()
+        title = lesson_title(r["lesson"])
+        heading = f"## Lesson {r['lesson']}" + ("" if title == f"Lesson {r['lesson']}" else f", {title}")
+        if r["args"]:
+            heading += f": `{' '.join(r['args'])}`"
         lines += ["", heading, "", "Output:", "", fence(r["stdout"])]
         if r["stderr"].strip():
             lines += ["", "Errors and warnings:", "", fence(r["stderr"])]
