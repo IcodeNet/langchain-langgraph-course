@@ -35,13 +35,13 @@ OUTPUT_LIMIT = 4000  # characters of output kept per run in the report
 ANSWERS = {
     "06": "y\n",  # "Approve? [y/N]"
     "10": "approve\n",  # "approve, edit AMOUNT or reject REASON"
-    "15": "approve\napprove\napprove\n",  # the same question, for each refund waiting
+    "16": "approve\napprove\napprove\n",  # the capstone: the same question, for each refund waiting
 }
 
 # Extra runs: (lesson, arguments, what the run shows).
 EXTRA_RUNS = [
-    ("15", ["Please refund order ord-1004."], "the capstone asks a person to approve a refund over £50"),
-    ("15", ["eval"], "the capstone's own evaluation of its cases"),
+    ("16", ["Please refund order ord-1004."], "the capstone asks a person to approve a refund over £50"),
+    ("16", ["eval"], "the capstone's own evaluation of its cases"),
 ]
 
 
@@ -80,8 +80,11 @@ def run(lesson: str, args: list[str]) -> dict:
     }
 
 
-def run_service(lesson: str = "14") -> dict:
-    """Lesson 14 serves the agent over HTTP: start it, ask one question on `POST /chat`, then stop it."""
+SERVICE_LESSON = "15"  # "Running it as a service": the agent served over HTTP
+
+
+def run_service(lesson: str = SERVICE_LESSON) -> dict:
+    """Lesson 15 serves the agent over HTTP: start it, ask one question on `POST /chat`, then stop it."""
     script = EXERCISES / lesson / "solution" / "main.py"
     started = time.monotonic()
     server = subprocess.Popen([sys.executable, str(script)], cwd=script.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -131,13 +134,13 @@ def main() -> int:
         print("Ollama does not answer at http://127.0.0.1:11434. Start the Ollama app, then run this again.")
         return 1
     lessons = sorted(p.name for p in EXERCISES.iterdir() if (p / "solution" / "main.py").exists())
-    plan = [(lesson, [], "the lesson's own demo") for lesson in lessons if lesson != "14"]
-    plan += [("14", ["POST /chat"], "the agent served over HTTP answers one question")] + EXTRA_RUNS
+    plan = [(lesson, [], "the lesson's own demo") for lesson in lessons if lesson != SERVICE_LESSON]
+    plan += [(SERVICE_LESSON, ["POST /chat"], "the agent served over HTTP answers one question")] + EXTRA_RUNS
     results = []
     for lesson, args, why in plan:
         label = f"lesson {lesson}" + (f" {' '.join(args)}" if args else "")
         print(f"Running {label} ...", flush=True)
-        result = run_service() if lesson == "14" else run(lesson, args)
+        result = run_service() if lesson == SERVICE_LESSON and args == ["POST /chat"] else run(lesson, args)
         result["why"] = why
         results.append(result)
         print(f"  exit {result['exit']} after {result['seconds']} s", flush=True)
