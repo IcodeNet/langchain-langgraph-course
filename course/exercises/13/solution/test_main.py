@@ -131,11 +131,20 @@ def golden_with(*cases: dict) -> dict:
 # --- The settings and the helpers that are written for you -----------------------------------------------------
 
 
-def test_make_model_is_an_ollama_chat_model_at_temperature_zero():
+def test_make_model_is_an_ollama_chat_model_at_temperature_zero(monkeypatch):
+    monkeypatch.delenv("COURSE_CHAT_MODEL", raising=False)
     model = make_model()
     assert isinstance(model, ChatOllama)
     assert model.model == MODEL_NAME == "llama3.2"
     assert model.temperature == 0
+
+
+def test_course_chat_model_picks_another_ollama_model_and_blank_keeps_the_default(monkeypatch):
+    monkeypatch.setenv("COURSE_CHAT_MODEL", " qwen3.5 ")
+    assert make_model().model == "qwen3.5"
+    assert make_model("llama3.2").model == "llama3.2"
+    monkeypatch.setenv("COURSE_CHAT_MODEL", "   ")
+    assert make_model().model == "llama3.2"
 
 
 def test_the_settings():

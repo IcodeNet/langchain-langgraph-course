@@ -93,3 +93,41 @@ def test_the_run_stops_with_a_clear_message_when_ollama_is_missing_or_has_no_mod
     monkeypatch.setattr(live_run, "ollama_models", lambda: [])
     assert live_run.main() == 1
     assert "no models" in capsys.readouterr().out
+
+
+def test_the_report_names_only_the_course_models_and_counts_the_others(monkeypatch, tmp_path):
+    monkeypatch.setattr(live_run, "ROOT", tmp_path)
+    monkeypatch.setattr(live_run, "OUT_DIR", tmp_path / "live-runs")
+    monkeypatch.delenv(live_run.CHAT_MODEL_VARIABLE, raising=False)
+    listed = ["nomic-embed-text:latest", "llama3.2:latest", "gemma4:12b", "private-assistant:latest", "mistral:latest"]
+    monkeypatch.setattr(live_run, "ollama_models", lambda: listed)
+    monkeypatch.setattr(live_run, "build_plan", lambda: [("01", [], "demo")])
+    monkeypatch.setattr(live_run, "run", lambda lesson, args: {"lesson": lesson, "args": args, "exit": 0, "seconds": 0.1, "stdout": "", "stderr": ""})
+    assert live_run.main() == 0
+    report = next((tmp_path / "live-runs").glob("live-run-*.md")).read_text(encoding="utf-8")
+    assert "- **Ollama models:** nomic-embed-text:latest, llama3.2:latest (and 3 other models, not named here)" in report
+    assert "- **Chat model of lessons 13 and 16:** llama3.2 (the default)" in report
+    for private in ("gemma4", "private-assistant", "mistral"):
+        assert private not in report
+
+
+def test_the_report_names_the_chat_model_chosen_with_the_environment_variable(monkeypatch, tmp_path):
+    monkeypatch.setattr(live_run, "ROOT", tmp_path)
+    monkeypatch.setattr(live_run, "OUT_DIR", tmp_path / "live-runs")
+    monkeypatch.setenv(live_run.CHAT_MODEL_VARIABLE, " gemma4:12b ")
+    monkeypatch.setattr(live_run, "ollama_models", lambda: ["llama3.2:latest", "gemma4:12b", "private-assistant:latest"])
+    monkeypatch.setattr(live_run, "build_plan", lambda: [("01", [], "demo")])
+    monkeypatch.setattr(live_run, "run", lambda lesson, args: {"lesson": lesson, "args": args, "exit": 0, "seconds": 0.1, "stdout": "", "stderr": ""})
+    assert live_run.main() == 0
+    report = next((tmp_path / "live-runs").glob("live-run-*.md")).read_text(encoding="utf-8")
+    assert "- **Ollama models:** llama3.2:latest, gemma4:12b (and 1 other model, not named here)" in report
+    assert "- **Chat model of lessons 13 and 16:** gemma4:12b (set with `COURSE_CHAT_MODEL`)" in report
+    assert "private-assistant" not in report
+
+
+def test_a_model_name_without_a_tag_means_the_latest_tag():
+    assert live_run.same_model("llama3.2:latest", "llama3.2")
+    assert live_run.same_model("llama3.2", "llama3.2:latest")
+    assert not live_run.same_model("llama3.2:1b", "llama3.2")
+    assert not live_run.same_model("llama3.2-vision:latest", "llama3.2")
+    assert live_run.models_line(["mistral:latest"], ["llama3.2"]) == "none of the models that the course uses (and 1 other model, not named here)"

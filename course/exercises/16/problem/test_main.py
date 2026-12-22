@@ -253,7 +253,8 @@ def tool_answers(bot: Bot, call_index: int = 1) -> list[ToolMessage]:
 # --- The settings --------------------------------------------------------------------------------------------------------
 
 
-def test_the_models_are_ollama_models_at_temperature_zero():
+def test_the_models_are_ollama_models_at_temperature_zero(monkeypatch):
+    monkeypatch.delenv("COURSE_CHAT_MODEL", raising=False)
     model = make_model()
     assert isinstance(model, ChatOllama)
     assert (model.model, model.temperature) == (MODEL_NAME, 0)
@@ -261,6 +262,14 @@ def test_the_models_are_ollama_models_at_temperature_zero():
     embeddings = make_embeddings()
     assert isinstance(embeddings, OllamaEmbeddings)
     assert embeddings.model == EMBEDDING_MODEL_NAME == "nomic-embed-text"
+
+
+def test_course_chat_model_picks_another_chat_model_and_keeps_the_embedding_model(monkeypatch):
+    monkeypatch.setenv("COURSE_CHAT_MODEL", " gemma4:12b ")
+    assert make_model().model == "gemma4:12b"
+    assert make_embeddings().model == "nomic-embed-text"
+    monkeypatch.setenv("COURSE_CHAT_MODEL", "")
+    assert make_model().model == "llama3.2"
 
 
 def test_the_settings():
@@ -413,6 +422,22 @@ def test_the_model_sees_four_tools_and_cannot_choose_whose_order_to_look_up():
     say(bot, "Where is ord-2001?")
     assert tool_answers(bot)[0].status == "error"
     assert "teapot" not in tool_answers(bot)[0].content
+
+
+def test_every_argument_that_the_model_reads_has_a_type_that_the_ollama_client_keeps():
+    # The Ollama client keeps only `type`, `items`, `description` and `enum` of each property, so `anyOf` (pydantic's "integer or
+    # null") would reach the model as a field with no type. The model's schema says `integer`; the checks of `RefundArgs` stay.
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    for tool in make_tools(build_policy_store(BagOfWordsEmbeddings())):
+        properties = convert_to_openai_tool(tool)["function"]["parameters"]["properties"]
+        for name, schema in properties.items():
+            assert "anyOf" not in schema, (tool.name, name)
+            assert schema.get("type") in {"string", "integer"}, (tool.name, name)
+    refund = {tool.name: tool for tool in make_tools(build_policy_store(BagOfWordsEmbeddings()))}["issue_refund"]
+    parameters = convert_to_openai_tool(refund)["function"]["parameters"]
+    assert parameters["properties"]["amount_pence"]["type"] == "integer"
+    assert parameters["required"] == ["order_id"]
 
 
 def test_the_issue_refund_tool_alone_pays_nothing():

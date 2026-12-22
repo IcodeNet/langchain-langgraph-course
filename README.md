@@ -144,7 +144,17 @@ CI (continuous integration: the checks GitHub runs on every change) never calls 
 bash scripts/live-run.sh
 ```
 
-An exit code of 0 in the report means the program ran to the end, not that the answer was good, so read the answers. A small local model may answer differently from one run to the next. The reports are kept in [`docs/live-runs/`](docs/live-runs/), for example the [run of 22 December 2026](docs/live-runs/live-run-2026-12-22-1338.md) with `llama3.2`. Lessons 13 and 16 print a line for each failed evaluation run, with the checks that failed, so a report shows why a case fails as well as how often.
+An exit code of 0 in the report means the program ran to the end, not that the answer was good, so read the answers. A small local model may answer differently from one run to the next. The reports are kept in [`docs/live-runs/`](docs/live-runs/), for example the [first run of 22 December 2026](docs/live-runs/live-run-2026-12-22-1338.md) and the [second run that day](docs/live-runs/live-run-2026-12-22-1914.md), both with `llama3.2`. Lessons 13 and 16 print a line for each failed evaluation run, with the checks that failed, so a report shows why a case fails as well as how often.
+
+`llama3.2` finishes nearly every run, but it is weak at using tools over several steps, so the evaluations of lessons 13 and 16 stay well below their bar of 80%. To try a stronger free local model in those two lessons, name it:
+
+```bash
+bash scripts/live-run.sh qwen3.5
+```
+
+The script downloads that model as well and sets the environment variable `COURSE_CHAT_MODEL` (a setting that a terminal passes to the programs it starts), which lessons 13 and 16 read in place of `llama3.2`; every other lesson keeps `llama3.2`. Any chat model from the [Ollama library that supports tools](https://ollama.com/search?c=tools) works, and a larger one needs more memory and time. A learner can set `COURSE_CHAT_MODEL` in the same way when running those lessons by hand.
+
+The report lists only the Ollama models that the course uses (`llama3.2`, `nomic-embed-text` and any model named in `COURSE_CHAT_MODEL`), and gives the number of the other models on the computer without their names, because a model's name can be private.
 
 ## Reporting a problem
 
