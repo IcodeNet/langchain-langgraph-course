@@ -8,7 +8,7 @@
 #
 # To try a stronger free local model in lessons 13 and 16, name it: `bash scripts/live-run.sh qwen3.5`. The script
 # downloads it too and sets COURSE_CHAT_MODEL, the environment variable those two lessons read; every other lesson
-# keeps llama3.2. Setting COURSE_CHAT_MODEL yourself does the same. A larger model needs more memory and answers slower.
+# keeps llama3.2. Setting COURSE_CHAT_MODEL yourself does the same. A larger model needs more memory and answers more slowly.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

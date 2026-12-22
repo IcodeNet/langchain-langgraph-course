@@ -29,7 +29,7 @@ tests      ──►  fake chat model (answers you scripted, nothing else runs)
    ollama pull llama3.2
    ```
 
-   `llama3.2` is a small model from the [Ollama library](https://ollama.com/library/llama3.2). It is a download of a couple of gigabytes, and it runs on an ordinary laptop. A bigger model answers better and runs slower. Ollama keeps a small server running in the background on port 11434, and LangChain talks to it there.
+   `llama3.2` is a small model from the [Ollama library](https://ollama.com/library/llama3.2). It is a download of a couple of gigabytes, and it runs on an ordinary laptop. A bigger model answers better and runs more slowly. Ollama keeps a small server running in the background on port 11434, and LangChain talks to it there.
 
 Ollama is free and local. You can finish the whole course with it and spend nothing. A paid provider (OpenAI, Anthropic and others) is optional and is never needed for the tests. If you try one, it costs money on every call, so set a spending limit with the provider first; each lesson that offers a paid model says so.
 

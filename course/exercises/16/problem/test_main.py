@@ -427,6 +427,7 @@ def test_the_model_sees_four_tools_and_cannot_choose_whose_order_to_look_up():
 def test_every_argument_that_the_model_reads_has_a_type_that_the_ollama_client_keeps():
     # The Ollama client keeps only `type`, `items`, `description` and `enum` of each property, so `anyOf` (pydantic's "integer or
     # null") would reach the model as a field with no type. The model's schema says `integer`; the checks of `RefundArgs` stay.
+    # langchain-ollama has no public helper for the schema it sends: `bind_tools` uses `convert_to_openai_tool`, as this test does.
     from langchain_core.utils.function_calling import convert_to_openai_tool
 
     for tool in make_tools(build_policy_store(BagOfWordsEmbeddings())):
