@@ -21,7 +21,7 @@ START ─► clean ─► classify ─┬─ "delivery" ─► delivery ─┐  
 
 ## Theory
 
-**The words of LangGraph, in plain English.** Everything below is checked against the installed packages (langgraph 1.3.5, langchain 1.7.0). The official guide is the [Graph API overview](https://docs.langchain.com/oss/python/langgraph/graph-api).
+**The words of LangGraph, in plain English.** Everything below is checked against the installed packages (langgraph 1.3.5, langchain 1.7.1). The official guide is the [Graph API overview](https://docs.langchain.com/oss/python/langgraph/graph-api).
 
 - **State** is the data that the nodes share. You describe it with a `TypedDict`, a Python class that lists the keys of a dictionary and the type of each value. A node does not make its own copy: LangGraph keeps one state for the run and hands the current one to each node.
 - A **node** is a function that takes the state and returns a dictionary of **updates**: only the keys that it changes. It must return a dictionary, or `None` for "no change". Anything else, such as a list, raises `InvalidUpdateError`.

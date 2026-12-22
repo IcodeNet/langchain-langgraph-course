@@ -49,7 +49,7 @@ THE LAYERS OF THE SERVICE, from outside to inside
 
 ## Theory
 
-**What was checked.** Everything below was checked by running it against the installed packages: `langchain` 1.7.0, `langgraph` 1.3.5, `langchain-core` 1.9.5, `starlette` 1.11.2, `uvicorn` 0.58.0, `httpx` 0.29.0 and `langsmith` 0.18.0. You did not install Starlette, uvicorn or httpx by hand: they arrive as dependencies of other packages in `requirements.lock` (the `mcp` package needs Starlette and uvicorn; `langchain-core` and `mcp` need `httpx`, and so does `ollama`, the package that `langchain-ollama` uses). `langsmith` is installed because `langchain-core` needs it. Nothing was added for this lesson.
+**What was checked.** Everything below was checked by running it against the installed packages: `langchain` 1.7.1, `langgraph` 1.3.5, `langchain-core` 1.9.6, `starlette` 1.11.2, `uvicorn` 0.58.0, `httpx` 0.29.0 and `langsmith` 0.18.2. You did not install Starlette, uvicorn or httpx by hand: they arrive as dependencies of other packages in `requirements.lock` (the `mcp` package needs Starlette and uvicorn; `langchain-core` and `mcp` need `httpx`, and so does `ollama`, the package that `langchain-ollama` uses). `langsmith` is installed because `langchain-core` needs it. Nothing was added for this lesson.
 
 ### Part 1: what a callback handler is told
 

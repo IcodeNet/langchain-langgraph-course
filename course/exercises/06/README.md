@@ -19,7 +19,7 @@ question ─► [ before_agent ] ─► [ before_model ] ─► ( wrap_model_cal
 
 ## Theory
 
-**Middleware is a list of objects.** You pass it to `create_agent` as `middleware=[...]`. The classes and decorators live in `langchain.agents.middleware`, and the guides are the [LangChain middleware overview](https://docs.langchain.com/oss/python/langchain/middleware/overview) and the [list of built-in middleware](https://docs.langchain.com/oss/python/langchain/middleware/built-in). Everything below is checked against the installed packages (langchain 1.7.0, langgraph 1.3.5).
+**Middleware is a list of objects.** You pass it to `create_agent` as `middleware=[...]`. The classes and decorators live in `langchain.agents.middleware`, and the guides are the [LangChain middleware overview](https://docs.langchain.com/oss/python/langchain/middleware/overview) and the [list of built-in middleware](https://docs.langchain.com/oss/python/langchain/middleware/built-in). Everything below is checked against the installed packages (langchain 1.7.1, langgraph 1.3.5).
 
 ```python
 from langchain.agents import create_agent

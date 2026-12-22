@@ -32,7 +32,7 @@ A **wrapper** is a small function that is a node of the parent graph. It calls t
 
 ## Theory
 
-**The words, in plain English.** Everything below is checked against the installed packages (langgraph 1.3.5, langchain 1.7.0), by running it and by reading the source. The official guides are the [Graph API overview](https://docs.langchain.com/oss/python/langgraph/graph-api), [streaming](https://docs.langchain.com/oss/python/langgraph/streaming) and [persistence](https://docs.langchain.com/oss/python/langgraph/persistence). The installed package does not include a ready-made supervisor helper, so this lesson builds the supervisor from the pieces of lessons 8 to 10.
+**The words, in plain English.** Everything below is checked against the installed packages (langgraph 1.3.5, langchain 1.7.1), by running it and by reading the source. The official guides are the [Graph API overview](https://docs.langchain.com/oss/python/langgraph/graph-api), [streaming](https://docs.langchain.com/oss/python/langgraph/streaming) and [persistence](https://docs.langchain.com/oss/python/langgraph/persistence). The installed package does not include a ready-made supervisor helper, so this lesson builds the supervisor from the pieces of lessons 8 to 10.
 
 - A **supervisor** is the node that chooses the next worker. Here it asks a model for one word, `orders`, `returns` or `finish`, and reads the reply with plain Python.
 - A **specialist** is a worker with one job. Here the orders specialist says where an order is, and the returns specialist says whether an item can be sent back. Each writes a short **report** into the state, and the supervisor reads the reports.

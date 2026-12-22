@@ -41,7 +41,7 @@ The `agent` node has no edges out. It returns a `Command` (lesson 11), which nam
 
 ## Theory
 
-**What was checked.** Everything below was checked by running it against the installed packages: `langchain` 1.7.0, `langgraph` 1.3.5, `langchain-core` 1.9.5, `langchain-ollama` 1.2.0 and `pydantic` 2.14.4. Nothing was added to `requirements.lock` for this lesson. The tests run on Python 3.11 and 3.13.
+**What was checked.** Everything below was checked by running it against the installed packages: `langchain` 1.7.1, `langgraph` 1.3.5, `langchain-core` 1.9.6, `langchain-ollama` 1.2.0 and `pydantic` 2.14.4. Nothing was added to `requirements.lock` for this lesson. The tests run on Python 3.11 and 3.13.
 
 ### Part 1: policy questions (lesson 7)
 
