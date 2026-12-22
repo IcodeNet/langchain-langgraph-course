@@ -6,6 +6,7 @@ golden set three times and prints how often it passed. The tests need no model.
 """
 
 import json
+import os
 import re
 import sys
 import threading
@@ -36,12 +37,16 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import InjectedState, ToolNode
 from langgraph.store.base import BaseStore
 from langgraph.types import Command, interrupt
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, WithJsonSchema, field_validator, model_validator
 
 # Small models from the Ollama library. Ollama downloads each once with `ollama pull llama3.2` and `ollama pull nomic-embed-text`
 # (the second one only turns text into numbers, lesson 7).
 MODEL_NAME = "llama3.2"
 EMBEDDING_MODEL_NAME = "nomic-embed-text"
+
+# The environment variable that names another chat model from Ollama, to try a stronger one: `COURSE_CHAT_MODEL=qwen3.5 python main.py eval`.
+# Unset or blank, the lesson uses `MODEL_NAME`. Download the model first with `ollama pull <name>`. The embedding model stays the same.
+CHAT_MODEL_VARIABLE = "COURSE_CHAT_MODEL"
 
 # Where the traces go: one JSON object per line, in a file next to this one (lesson 14).
 TRACE_PATH = Path(__file__).with_name("traces.jsonl")
@@ -171,9 +176,14 @@ def clean_order_id(text: str) -> str:
     return f"ord-{found.group(1)}" if found else text.strip()
 
 
-def make_model(name: str = MODEL_NAME) -> BaseChatModel:
-    """Return a chat model that talks to Ollama on this computer, with the temperature set to 0."""
-    return init_chat_model(f"ollama:{name}", temperature=0)
+def chat_model_name() -> str:
+    """The chat model to use: the one named in `COURSE_CHAT_MODEL`, or `MODEL_NAME` when it is not set or is blank."""
+    return os.environ.get(CHAT_MODEL_VARIABLE, "").strip() or MODEL_NAME
+
+
+def make_model(name: str | None = None) -> BaseChatModel:
+    """Return a chat model that talks to Ollama on this computer, with the temperature set to 0. With no name, `chat_model_name()`."""
+    return init_chat_model(f"ollama:{name or chat_model_name()}", temperature=0)
 
 
 def make_embeddings(name: str = EMBEDDING_MODEL_NAME) -> Embeddings:
@@ -245,12 +255,16 @@ class RefundArgs(BaseModel):
     else is refused and not converted (`strict=True`): `True`, `4500.0`, `"45.00"`, `"£75"` and `"-100"`. A model that writes "45.00" in a
     field for pence would otherwise be paid 45 pence or 4,500, depending on a guess. `le=MAX_WHOLE_NUMBER` refuses a number too large to
     save, so it is refused with a message and does not crash the run.
+
+    The schema that the model reads gives `amount_pence` the plain type `integer`. Pydantic describes `int | None` as "an integer or
+    null" with the JSON Schema keyword `anyOf`, and the Ollama client keeps only a property's `type`, `items`, `description` and `enum`,
+    so it sends the field to the model with no type at all. `WithJsonSchema` changes only what the model reads; the checks below stay.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     order_id: str = Field(description="The order id, like ord-1001.")
-    amount_pence: int | None = Field(
+    amount_pence: Annotated[int | None, WithJsonSchema({"type": "integer", "exclusiveMinimum": 0})] = Field(
         default=None,
         gt=0,
         le=MAX_WHOLE_NUMBER,

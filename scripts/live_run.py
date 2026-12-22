@@ -9,6 +9,13 @@ Run it with the course's own Python, after `npm run setup` in `course/`:
 
     bash scripts/live-run.sh
 
+Lessons 13 and 16 read the environment variable `COURSE_CHAT_MODEL`: set it to the name of another Ollama model, such as
+`qwen3.5`, and those two lessons use it in place of `llama3.2`. `bash scripts/live-run.sh qwen3.5` sets it and downloads
+the model first. The report says which chat model those lessons used.
+
+The report names only the models that the course uses. Ollama lists every model on the computer, and a name there can be
+private (a model made for an employer, for example), so the report gives the number of the other models and not their names.
+
 A lesson that waits for a person's answer gets a fixed one (see ANSWERS), so the run needs nobody at the keyboard.
 Each run has a time limit (TIMEOUT_SECONDS). A small local model answers slowly on a laptop, and it may answer
 differently from one run to the next, so read a failure as "look at this lesson", not as proof of a bug.
@@ -18,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import platform
 import socket
 import subprocess
@@ -31,6 +39,13 @@ EXERCISES = ROOT / "course" / "exercises"
 OUT_DIR = ROOT / "docs" / "live-runs"
 TIMEOUT_SECONDS = 600
 OUTPUT_LIMIT = 4000  # characters of output kept per run in the report
+
+# The models that the lessons use. A name without a tag, such as `llama3.2`, means the tag `latest`, as it does in Ollama.
+COURSE_MODELS = ("llama3.2", "nomic-embed-text")
+
+# The environment variable that lessons 13 and 16 read for another chat model, and the lessons that read it.
+CHAT_MODEL_VARIABLE = "COURSE_CHAT_MODEL"
+CHAT_MODEL_LESSONS = ("13", "16")
 
 # The fixed answers given to lessons that ask a person a question.
 ANSWERS = {
@@ -53,6 +68,34 @@ def ollama_models() -> list[str] | None:
             return [m["name"] for m in json.load(response).get("models", [])]
     except OSError:
         return None
+
+
+def chat_model_override() -> str | None:
+    """The model named in `COURSE_CHAT_MODEL`, or None when it is not set or is blank."""
+    return os.environ.get(CHAT_MODEL_VARIABLE, "").strip() or None
+
+
+def same_model(listed: str, wanted: str) -> bool:
+    """Whether a model that Ollama lists is the model wanted: `llama3.2:latest` is `llama3.2`, and `gemma4:12b` is only `gemma4:12b`.
+
+    A tag is the part after a colon in the last segment of the name (after the last `/`), so the colon of a registry's port, as in
+    `localhost:5000/foo`, is not a tag: that name means `localhost:5000/foo:latest`.
+    """
+
+    def tagged(name: str) -> str:
+        return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+
+    return tagged(listed) == tagged(wanted)
+
+
+def models_line(models: list[str], wanted: list[str]) -> str:
+    """The models for the report: those of `models` that are in `wanted`, by name, and how many others there are, without their names."""
+    shown = [model for model in models if any(same_model(model, name) for name in wanted)]
+    others = len(models) - len(shown)
+    line = ", ".join(shown) or "none of the models that the course uses"
+    if others:
+        line += f" (and {others} other {'model' if others == 1 else 'models'}, not named here)"
+    return line
 
 
 def lesson_title(lesson: str, exercises: Path = EXERCISES) -> str:
@@ -185,6 +228,8 @@ def main() -> int:
     if not models:
         print("Ollama is running but has no models. Run `bash scripts/live-run.sh`, which downloads them first.")
         return 1
+    override = chat_model_override()
+    chat_model = override or COURSE_MODELS[0]
     plan = build_plan()
     results = []
     for lesson, args, why in plan:
@@ -205,7 +250,9 @@ def main() -> int:
         "Every lesson's solution, run once against a real local model through Ollama, by `scripts/live_run.py`.",
         "",
         f"- **Computer:** {platform.system()} {platform.machine()}, Python {platform.python_version()}",
-        f"- **Ollama models:** {', '.join(models)}",
+        f"- **Ollama models:** {models_line(models, [*COURSE_MODELS, *([override] if override else [])])}",
+        f"- **Chat model of lessons {' and '.join(CHAT_MODEL_LESSONS)}:** {chat_model}"
+        + (f" (set with `{CHAT_MODEL_VARIABLE}`)" if override else " (the default)"),
         f"- **Result:** {passed} of {len(results)} runs ended without an error (exit code 0).",
         "",
         "An exit code of 0 means the program ran to the end. It does not mean the answer was good: read each answer.",

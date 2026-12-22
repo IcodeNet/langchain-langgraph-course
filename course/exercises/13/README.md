@@ -111,6 +111,15 @@ The bot and the golden set are built for such a model, and none of it lowers the
 - **The cases check facts and the tools that matter.** "When did order ord-1001 arrive?" needs `order_status` and the fact "12 days ago", and allows an extra lookup (`extra_tools_ok`), because a small model often calls `return_check` as well and that call changes nothing. "Where is order ord-1002?" stays strict, so the set still holds a case that refuses extra calls. A bot that skips `order_status` fails both.
 - **A failed run says why.** Below the rate of each case, `main()` prints a line for each failed run with the checks that failed and the start of the answer (`failure_lines`, written for you), so you change the prompt, a tool or a case for a reason. An answer that holds private data is not printed.
 
+**Trying a stronger free model.** `llama3.2` is a small model: it finishes every run without an error, but it is weak at using tools over several steps, and its pass rate stays well below the bar of 80%. To see whether a case fails because of the model or because of the bot, run the same golden set with a larger model. `make_model` reads the environment variable `COURSE_CHAT_MODEL` (a setting that a terminal passes to the programs it starts) and uses the Ollama model that it names; when it is not set, or is blank, the lesson uses `llama3.2`. The model is the bot and the judge at once. Pick any chat model from the [Ollama library that supports tools](https://ollama.com/search?c=tools), download it once, and name it, for example:
+
+```sh
+ollama pull qwen3.5
+COURSE_CHAT_MODEL=qwen3.5 python main.py
+```
+
+On Windows PowerShell, set it first with `$env:COURSE_CHAT_MODEL = "qwen3.5"`. A larger model is still free and local, but it needs more memory and answers more slowly. The bar and the cases stay the same: a model that clears them shows that the bot can pass, and a case that still fails for a stronger model points at the bot, the prompt or the case.
+
 ## Check questions
 
 ```question
@@ -202,6 +211,7 @@ It asks every question of the golden set three times, prints the pass rate of ea
 - Run it twice. Do the rates change? A case that moves between 3 of 3 and 2 of 3 is flaky.
 - In `SYSTEM_PROMPT`, delete the sentence `Use the tools to look up orders and to check whether an item can be returned.` and run it again. Which cases fall, and which check (the phrase or the tool) fails first? The lines that start with `failed:` say.
 - Change `MIN_PASS_RATE` to `1.0` and run it again. A small model rarely reaches it.
+- Run it with a stronger model (`COURSE_CHAT_MODEL=qwen3.5 python main.py`, after `ollama pull qwen3.5`) and compare the rate of each case with `llama3.2`'s.
 - Save the printed rates as a baseline dictionary, change the prompt, and call `find_regressions(baseline, results)` to list the cases that fell.
 - In `golden_set.json`, add a case with an email address in its question. `load_golden_set` refuses the file, and the message names the case by its number, the field and the kind, not the address. Take it out again.
 - Misspell `expect_contains` as `expect_contain` in one case and see the loader refuse it.

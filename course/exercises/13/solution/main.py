@@ -5,6 +5,7 @@ prints how often it passed. Nothing in the tests needs a model.
 """
 
 import json
+import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -22,6 +23,10 @@ from langgraph.graph.state import CompiledStateGraph
 
 # A small model from the Ollama library. Ollama downloads it once with `ollama pull llama3.2`.
 MODEL_NAME = "llama3.2"
+
+# The environment variable that names another chat model from Ollama, to try a stronger one: `COURSE_CHAT_MODEL=qwen3.5 python main.py`.
+# Unset or blank, the lesson uses `MODEL_NAME`. Download the model first with `ollama pull <name>`.
+CHAT_MODEL_VARIABLE = "COURSE_CHAT_MODEL"
 
 # The golden set: a file of questions with what a good answer must do. It sits next to this file.
 GOLDEN_PATH = Path(__file__).with_name("golden_set.json")
@@ -142,9 +147,14 @@ CASE_KEYS = {"id", "question", "expect_exact", "expect_contains", "expect_tools"
 FILE_KEYS = {"version", "description", "cases"}
 
 
-def make_model(name: str = MODEL_NAME) -> BaseChatModel:
-    """Return a chat model that talks to Ollama on this computer, with the temperature set to 0."""
-    return init_chat_model(f"ollama:{name}", temperature=0)
+def chat_model_name() -> str:
+    """The chat model to use: the one named in `COURSE_CHAT_MODEL`, or `MODEL_NAME` when it is not set or is blank."""
+    return os.environ.get(CHAT_MODEL_VARIABLE, "").strip() or MODEL_NAME
+
+
+def make_model(name: str | None = None) -> BaseChatModel:
+    """Return a chat model that talks to Ollama on this computer, with the temperature set to 0. With no name, `chat_model_name()`."""
+    return init_chat_model(f"ollama:{name or chat_model_name()}", temperature=0)
 
 
 class JudgeError(ValueError):

@@ -62,6 +62,14 @@ A step that can cost money declares `cost` in `lab.json`, and the workshop shows
 
 A free **course** is public, with the licence of this repository: free to use, not to copy. A paid **course** (one sold rather than free) is a separate matter: its repository is private and its `LICENSE` is replaced before anything is published.
 
+## Real models
+
+Every lesson defaults to `llama3.2` through Ollama, and its tests pin that default with fake models. A lesson whose evaluation needs more than a small model can manage (lessons 13 and 16) also reads the environment variable `COURSE_CHAT_MODEL`, so a learner can try a stronger free local model without editing the code; a test pins the default when the variable is not set and checks the override when it is. Its lesson says what to expect from `llama3.2` and shows the command for another model.
+
+A tool's arguments reach an Ollama model through the Ollama Python client, which keeps only a property's `type`, `items`, `description` and `enum`. An optional field (`int | None`) is described by pydantic with `anyOf` and so reaches the model with no type at all. Give such a field a plain type for the model with `WithJsonSchema`, keep its checks in the pydantic model, and test the schema with `convert_to_openai_tool`, as lesson 16's `RefundArgs` does.
+
+From `course/`, `bash ../scripts/live-run.sh` runs every solution against Ollama and writes a report to `docs/live-runs/` (see the README), and `bash ../scripts/live-run.sh <model>` runs lessons 13 and 16 with that model. The report names only the course's models. Before a report is committed, check it for personal paths and names and replace them (a path becomes `<course>`).
+
 ## Microsoft Learn boxes (optional)
 
 A step may list up to three Microsoft Learn pages in `learn` in its `lab.json`. `npm run learn:write` renders them as a "Learn alongside" box before the check questions, and `npm run test:tools` checks every list and box.
