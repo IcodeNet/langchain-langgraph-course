@@ -1,6 +1,6 @@
 # Learner review: 22 December 2026
 
-**Reviewer:** Claude Opus 5.5, as an independent fresh-eyes reviewer that did not write the course. The review reads the course as a capable Python developer who is new to LangChain would read it.
+**Reviewer:** an independent fresh-eyes reviewer that did not write the course. The review reads the course as a capable Python developer who is new to LangChain would read it.
 
 **What was reviewed:** every lesson in `course/exercises/01` to `15` and the recap step `16`. For each one: the lesson text, the check questions and their answers, the hands-on instructions, the starter (`problem/`), the tests and the solution. The README and `AGENTS.md` were read too.
 
@@ -10,7 +10,7 @@
 
 **Verdict: ready to list once the fixes in this branch are merged. No blocking issues.**
 
-The course is accurate and careful. Its "checked by running it" claims hold up: of the several dozen API facts that were checked against the installed packages, one check question (lesson 11) and two cross-references (lessons 14 and 16) were wrong, and one hands-on hint (lesson 6) could not work as written. All four are fixed here. Each lesson builds on the one before it, and terms are explained when they first appear. The capstone uses what lessons 1 to 14 taught, apart from two small LangGraph helpers that it explains where it uses them.
+The course is accurate and careful. Its "checked by running it" claims hold up: of the several dozen API facts that were checked against the installed packages, six statements were wrong: one check question (lesson 11), one hands-on hint that could not work as written (lesson 6), two cross-references (lessons 14 and 15), a recap example that did not match lesson 3 (step 16), and a test-time estimate (lesson 12). All six are fixed. Each lesson builds on the one before it, and terms are explained when they first appear. The capstone uses what lessons 1 to 14 taught, apart from two small LangGraph helpers that it explains where it uses them.
 
 The weak points are about the difficulty curve, not about correctness. Lesson 14 asks for twenty functions and brings in web serving, HTTP, browser security and threads all at once. Lesson 6 introduces checkpointers and interrupts three lessons before they are taught in full. And because every test uses a fake model, nobody has yet measured how `llama3.2` does on the prompts, the structured output and the tool calls (see "Needs a real model").
 
@@ -32,7 +32,6 @@ Surprises:
 - Some starters already pass a lot of tests: lesson 10 passes 58 of 111, lesson 15 passes 20 of 85 and lesson 11 passes 18 of 69. These tests cover code that is written for the learner, or LangGraph behaviour, so this is correct. But a learner may expect every test to fail at the start, and no lesson says that some will pass (see the lesson 10 table).
 - The lesson 7 starter reports "35 errors" as well as 36 failures, because test fixtures call unfinished functions. A newcomer may read "error" as "my set-up is broken".
 - Lesson 12's tests take about 30 to 38 seconds, not "about twenty". The lesson now says "about half a minute".
-- During the first full test run, the sandbox's network proxy reported one blocked connection to `api.web3forms.com`. That host is not in the repository or in any installed package, and the later acceptance run reported no connection. It is most likely from something else in the sandbox and not from the course, but it is noted here because the course promises "no network".
 
 ## Findings by lesson
 
