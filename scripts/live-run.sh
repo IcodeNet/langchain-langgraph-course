@@ -17,7 +17,16 @@ if [ "$#" -gt 1 ]; then
   exit 1
 fi
 if [ "$#" -eq 1 ]; then
-  export COURSE_CHAT_MODEL="$1"
+  COURSE_CHAT_MODEL="$1"
+fi
+# Spaces around the name are not part of it, and a blank name means the default, llama3.2.
+model="${COURSE_CHAT_MODEL:-}"
+model="${model#"${model%%[![:space:]]*}"}"
+model="${model%"${model##*[![:space:]]}"}"
+if [ -n "$model" ]; then
+  export COURSE_CHAT_MODEL="$model"
+else
+  unset COURSE_CHAT_MODEL
 fi
 
 if ! command -v ollama >/dev/null 2>&1; then

@@ -130,4 +130,38 @@ def test_a_model_name_without_a_tag_means_the_latest_tag():
     assert live_run.same_model("llama3.2", "llama3.2:latest")
     assert not live_run.same_model("llama3.2:1b", "llama3.2")
     assert not live_run.same_model("llama3.2-vision:latest", "llama3.2")
+    assert live_run.same_model("localhost:5000/foo", "localhost:5000/foo:latest")
+    assert live_run.same_model("localhost:5000/foo:latest", "localhost:5000/foo")
+    assert not live_run.same_model("localhost:5000/foo:v2", "localhost:5000/foo")
     assert live_run.models_line(["mistral:latest"], ["llama3.2"]) == "none of the models that the course uses (and 1 other model, not named here)"
+
+
+def test_the_shell_script_trims_the_model_name_and_skips_a_blank_one(tmp_path):
+    """Runs only the part of `live-run.sh` that reads the model name, with a stand-in `ollama` that records what it pulls."""
+    import os
+    import subprocess
+
+    script = (Path(__file__).resolve().parent.parent / "scripts" / "live-run.sh").read_text(encoding="utf-8")
+    start = script.index('if [ "$#" -gt 1 ]')
+    end = script.index("(cd course")
+    part = tmp_path / "part.sh"
+    part.write_text("set -euo pipefail\n" + script[start:end] + 'echo "variable=${COURSE_CHAT_MODEL-unset}"\n', encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "ollama").write_text('#!/bin/sh\necho "pulled=[$2]"\n', encoding="utf-8")
+    (bin_dir / "ollama").chmod(0o755)
+
+    def run(*args, env_model=None):
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        env.pop("COURSE_CHAT_MODEL", None)
+        if env_model is not None:
+            env["COURSE_CHAT_MODEL"] = env_model
+        return subprocess.run(["bash", str(part), *args], capture_output=True, text=True, env=env, check=True).stdout
+
+    out = run("  qwen3.5  ")
+    assert "pulled=[qwen3.5]" in out and "variable=qwen3.5" in out
+    out = run(env_model=" gemma4:12b ")
+    assert "pulled=[gemma4:12b]" in out and "variable=gemma4:12b" in out
+    for blank in (run("   "), run(env_model="  ")):
+        assert blank.count("pulled=") == 2  # llama3.2 and nomic-embed-text only
+        assert "variable=unset" in blank
