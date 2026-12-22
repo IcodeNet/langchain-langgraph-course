@@ -159,6 +159,8 @@ Open **Your code**. In `main.py`, the settings (`CHUNK_SIZE`, `CHUNK_OVERLAP`, `
 
 The folder holds a file `pytest.ini`. It makes pytest print each failure in a short form, so the output of the unfinished starter stays short. Leave it as it is. The tests use the scripted fake model and the word-counting fake embeddings, so they pass without Ollama.
 
+When you first run the tests on the starter, pytest reports 36 failed, 8 passed and 35 errors. The 8 that pass check the parts that are written for you. The errors do not mean that your set-up is broken. Many tests share a *fixture*, a helper that pytest runs to prepare something before a test starts, and here the `store` fixture calls `build_store`, which needs your `split_text` and `split_documents`. When a fixture fails, pytest counts the test as an error and not as a failure. Once those two functions work, the errors turn into passes and failures.
+
 Then try the real thing. Make sure Ollama is running (it is free and runs on your computer) and pull the two models:
 
 ```sh

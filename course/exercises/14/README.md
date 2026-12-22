@@ -260,7 +260,25 @@ curl -N -X POST http://127.0.0.1:8000/chat/stream -H "Content-Type: application/
 python main.py show
 ```
 
-The last command prints the trace tree of every question in `traces.jsonl`. Try these:
+The last command prints the trace tree of every question in `traces.jsonl`.
+
+On Windows, the `-d '...'` bodies above do not work as written. The Command Prompt (`cmd`) does not treat single quotes as quotes at all, and Windows PowerShell (the version that comes with Windows) removes the double quotes inside the JSON when it passes it to `curl.exe`, so the service receives broken JSON and answers `400`. The commands below work in Windows PowerShell and in PowerShell 7. Use `Invoke-RestMethod`, PowerShell's own command for web requests, for the first two requests. It sends the body exactly as written and prints the JSON answer as a small table:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/chat -ContentType "application/json" -Body '{"thread_id": "sam-1", "message": "Where is order ord-1002?"}'
+```
+
+`Invoke-RestMethod` waits for the whole answer, so it cannot show a stream arriving. For the stream, save the body in a file and let `curl.exe` read it (the `@` in `"@ask.json"` means "read the body from this file"):
+
+```powershell
+Set-Content ask.json '{"thread_id": "sam-1", "message": "And can I return it?"}'
+curl.exe -N -X POST http://127.0.0.1:8000/chat/stream -H "Content-Type: application/json" --data-binary "@ask.json"
+```
+
+The `curl` commands in the list below work the same way in PowerShell: put the JSON in a file with `Set-Content`, and write `--data-binary "@ask.json"` in place of `-d '...'`. In the Command Prompt, make the file in a text editor and use the same `--data-binary "@ask.json"`.
+
+Try these:
 
 - Ask the same thread two questions and watch the second use the first (`"What did I just ask?"`). Then use a new thread id and see that it does not.
 - Ask with a made-up key and email address in the message. Open `traces.jsonl` in an editor and look for them. Then, in `TraceWriter.write`, write `record` in place of `redact_value(record)`, restart, ask again, look again, and run the tests to count the failures. Put it back.
