@@ -160,7 +160,7 @@ Errors and the whole run:
 - `root_cause(error)` finds the real error inside nested error groups.
 - `answer_question(model, question, ...)` starts the server, gives the agent its allowed tools, asks one question under a time limit, and stops the server.
 
-The folder holds a file `pytest.ini`. It makes pytest print each failure in a short form, so the output of the unfinished starter stays short. Leave it as it is. The tests start the server as a child process, use the scripted fake model and need no Ollama and no network. They take about twenty seconds in all.
+The folder holds a file `pytest.ini`. It makes pytest print each failure in a short form, so the output of the unfinished starter stays short. Leave it as it is. The tests start the server as a child process, use the scripted fake model and need no Ollama and no network. They take about half a minute in all.
 
 Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/12/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
@@ -177,7 +177,7 @@ The program prints the tools that the model used, the errors that the tools repo
   ```
 
 - Ask about an order that does not exist ("Where is order ord-9999?"). The server's error text comes back to the model as an error message, and `tool errors:` shows it.
-- Add `"cancel_order"` to `ALLOWED_TOOLS` and ask "Please cancel order ord-1002". The tool is now bound, so a model may use it; take it out again afterwards. Order `ord-1001` was delivered, so the server refuses to cancel it.
+- Add `"cancel_order"` to `ALLOWED_TOOLS` and ask "Please cancel order ord-1002". The tool is now bound, so a model may use it; take it out again afterwards. Try `ord-1001` as well: it was delivered, so the server refuses to cancel it.
 - In `shop_server.py`, add a sentence to the docstring of `lookup_order` and run the command above again: the description is the server's, word for word, and it is what the model reads.
 - Set `RUN_TIMEOUT_SECONDS` to `0.05`. The run ends in `BrokenResourceError`, because the limit ends it before the server has started. Put it back.
 - In `ask`, change `ainvoke` to a call of `agent.invoke(...)` (remove the `await`) and see `NotImplementedError`.

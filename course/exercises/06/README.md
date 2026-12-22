@@ -219,7 +219,7 @@ Open **Your code**. In `main.py`, the shop data (`STOCK`, `PRICES_PENCE`, `MAX_O
 - `AuditLog` is a class with a `lines` list. Write its three hooks: `before_model`, `wrap_tool_call` and `after_agent`. Each adds one line and changes nothing else.
 - `cap_order_size` is a function with the `@wrap_tool_call` decorator already on it. An order of more than `MAX_ORDER_QUANTITY` units is not run: it gets an error `ToolMessage`. Everything else goes through.
 - `make_approval()` returns a `HumanInTheLoopMiddleware` for `place_order` that allows `approve` and `reject`.
-- `make_support_agent(model, orders, ...)` builds the agent from `create_agent` with all of these in the right order and an `InMemorySaver`.
+- `make_support_agent(model, orders, ...)` builds the agent from `create_agent` with these middleware in the right order and an `InMemorySaver`. The summariser is not in the list by default: a caller passes it in `extra_middleware`.
 - `reply_from(result)` turns what `invoke` returns into a `Reply`: the answer, or the waiting actions.
 - `ask_agent(agent, question, thread_id)` asks one question in one conversation.
 - `pending_approvals(agent, thread_id)` reads the waiting actions from the saved state.
@@ -237,7 +237,7 @@ The program asks the agent, and when the model asks for `place_order` it prints 
 
 - Answer `n`, and read how the model reacts to the rejection.
 - Ask for 50 mugs and answer `y`. The cap blocks the order after your approval, which is the reason for a hard limit behind a human check.
-- Look at the audit log for the email. The model should have seen `[REDACTED_EMAIL]`.
+- Look for the email in the saved conversation. Run it with a question that contains an email address, for example `python main.py "I am Jo, jo@example.com. Please order 3 of MUG-01."` (the default question has none). Add `print(agent.get_state({"configurable": {"thread_id": "demo"}}).values["messages"][0].content)` at the end of `main()`. It shows `[REDACTED_EMAIL]`, because the masking changes the state itself. (The audit log does not show it: it records only counts, tool calls and tool results.)
 - Ask a question that needs no order ("How many PEN-03 are in stock?") and see that no approval is asked.
 - Change the order of the list in `make_support_agent`, for example put `cap_order_size` before the audit log, and see which tests fail.
 - Set `max_model_calls=2` and ask a question that needs two tools.

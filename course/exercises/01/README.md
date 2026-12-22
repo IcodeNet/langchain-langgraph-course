@@ -128,7 +128,7 @@ python main.py "Why is the sky blue?"
 
 The answer is the real model's, so its wording can differ from run to run, and a small model sometimes gets facts wrong. That is the reason the tests check your code and not the model's wording. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
 
-To check your whole set-up at once, run `npm run doctor` in `course/`. It reports your Python, the packages and whether Ollama answers.
+To check your whole set-up at once, run `npm run doctor` in `course/`. It checks Node.js, Python and the packages, and prints `Ready: ...` or what is missing. To see whether Ollama answers and has `llama3.2`, run `npm run doctor:python`: a missing Ollama is only a warning there, because the tests do not need it.
 
 ## Recap and next
 

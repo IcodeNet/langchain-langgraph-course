@@ -69,7 +69,7 @@ The recursion limit is still the safety net (lesson 8): the longest honest run i
 
 **Testing a multi-agent graph.** Each part is tested alone: the specialists' nodes as plain functions, each subgraph with `invoke`, the supervisor node with a scripted model and a state dictionary. Then the whole graph runs with scripts such as `scripted("orders", "returns", "finish")`, which stand for what the model says on each turn, and `model.calls` shows how often and with what it was asked. A supervisor that never finishes is scripted as twenty times `orders`, and the test checks that the model is asked exactly `MAX_HOPS` times.
 
-**What to expect from a small local model.** The specialists and the stop rule are plain Python and never depend on the model. The supervisor's choice does: a small model may answer with a sentence, repeat itself or call the wrong specialist. A sentence goes to `escalate`, because `parse_choice` reads only the first word; a repeat is ended by `MAX_HOPS`; a wrong choice gives a report that does not answer the question, which the next turn can correct. So the worst case is a question handed to a person, which is the behaviour you want. Ollama is free and local; a paid provider charges for every model call, and `MAX_HOPS` caps the supervisor at three calls for each question.
+**What to expect from a small local model.** The specialists and the stop rule are plain Python and never depend on the model. The supervisor's choice does: a small model may answer with a sentence, repeat itself or call the wrong specialist. A sentence goes to `escalate` unless its first word is one of the three, because `parse_choice` reads only the first word; a repeat is ended by `MAX_HOPS`; a wrong choice gives a report that does not answer the question, which the next turn can correct. So the worst case is a question handed to a person, which is the behaviour you want. Ollama is free and local; a paid provider charges for every model call, and `MAX_HOPS` caps the supervisor at three calls for each question.
 
 ## Check questions
 
@@ -87,10 +87,10 @@ explanation: >-
 id: shared-keys
 prompt: A subgraph is added as a node. Its state has order_id, order_report and a private key called order. The parent state has question, order_id and order_report. What does the subgraph receive, and what comes back?
 options:
-  - It receives order_id only, and order_id and order_report come back; question is not passed in and order stays private
+  - It receives order_id and order_report, the keys in both schemas, and order_id and order_report come back; question is not passed in and order stays private
   - It receives the whole parent state, and every key of the subgraph comes back
   - It receives nothing, because a subgraph needs a wrapper function to get any state
-answer: It receives order_id only, and order_id and order_report come back; question is not passed in and order stays private
+answer: It receives order_id and order_report, the keys in both schemas, and order_id and order_report come back; question is not passed in and order stays private
 explanation: >-
   LangGraph matches keys by name. The subgraph is given the keys that are in its own schema, and only keys that are in the
   parent's schema go back, so order, which the parent does not have, is dropped without an error. When no keys match, or
@@ -160,6 +160,8 @@ Running it:
 - `stream_support(graph, thread_id, question, order_id)` runs it with `subgraphs=True` and lists the nodes that ran.
 
 The folder holds a file `pytest.ini`. It makes pytest print each failure in a short form, so the output of the unfinished starter stays short. Leave it as it is. The tests use plain Python nodes, the scripted fake model and the in-memory saver, so they pass without Ollama.
+
+When you first run the tests on the starter, 18 of the 69 pass and 51 fail. That is expected, and nothing is broken. The tests that pass check the code that is written for you (such as `lookup_order` and `start_input`) and show how LangGraph treats subgraphs on small graphs of their own, so they need none of your functions. The 51 that fail are the ones that your fourteen pieces make pass.
 
 Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/11/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 

@@ -20,7 +20,7 @@ There is no hands-on in this step. `notes.md` is yours to fill in.
 
 ### 1.3 · Structured output
 
-- **The problem.** Free text is hard for a program to use. Code needs fields it can trust, such as an order id and a reason.
+- **The problem.** Free text is hard for a program to use. Code needs fields it can trust, such as a ticket's category and priority.
 - **Our approach.** A Pydantic model describes the shape, `with_structured_output` asks the model for it, and the code handles an answer that fails validation instead of trusting it.
 - **In production?** The schema is the contract between the model and the code. Teams keep it small, log the answers that fail validation, and choose what happens on a failure (retry once, ask the customer, or pass to a person) on purpose.
 

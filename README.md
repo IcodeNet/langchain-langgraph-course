@@ -45,8 +45,10 @@ RAG is retrieval-augmented generation: answering from your own documents. MCP is
 git clone https://github.com/IcodeNet/langchain-langgraph-course.git
 cd langchain-langgraph-course/course
 npm run setup    # installs the pinned Icode engine, then makes a Python virtual environment in course/.venv
-npm run doctor   # checks Python, the packages and the engine; reports whether Ollama answers
+npm run doctor   # checks the engine, Node.js, npm, Python and the pinned packages
 ```
+
+`npm run doctor` prints one line: `Ready: ...` when every check passes, or the checks that failed. It includes the Python checks of `npm run doctor:python`, which also says whether Ollama answers. A missing Ollama is only a warning, because the tests do not need it, so to see that line run `npm run doctor:python`, or `npm run doctor -- --json` for every check in full.
 
 `npm run setup` installs the exact package versions from [`requirements.lock`](requirements.lock). A virtual environment is a private folder of Python packages, so nothing is installed system-wide. The course's `.venv` is put first on the path for every course command; to use it in your own terminal, run `source .venv/bin/activate` (`.venv\Scripts\activate` on Windows).
 
@@ -86,15 +88,15 @@ From `course/`:
 | Command | What it does |
 |---|---|
 | `npm run setup` | Clones the pinned engine, installs it and the course dependencies, then makes the Python environment (`setup:python`) |
-| `npm run doctor` | Checks Node.js, npm and the course dependencies |
-| `npm run doctor:python` | Checks Python, the pinned packages and whether Ollama answers |
+| `npm run doctor` | Makes sure the engine is on its pinned commit (and moves it there if not), checks Node.js, npm and the course dependencies, finds Python, then runs `doctor:python`. Prints one line; `npm run doctor -- --json` shows every check |
+| `npm run doctor:python` | Checks the Python in `course/.venv`, the pinned packages, and whether Ollama answers and has `llama3.2` (a warning only, because the tests do not need Ollama) |
 | `npm start` | Starts the workshop UI (5173) and its API (4317) |
 | `npm run validate` | Checks the course structure, manifests and check questions |
 | `npm test` | Engine acceptance: every starter fails, every solution passes, and the learner journey works |
 | `npm run test:tools` | Unit tests for the runner scripts in `icode/` |
 | `npm run certificate -- --name "Your name"` | Issues your certificate of completion once every hands-on step passes |
 
-From the repository root, `python -m pytest` runs the repository's own tests (the fake chat model in `tests/fakes.py`) with the course's environment active.
+From the repository root, `python -m pytest` runs the repository's own tests (of the fake chat model, which lives in `src/course_support/fakes.py`) with the course's environment active.
 
 ## Continuous integration
 
@@ -111,7 +113,7 @@ In the workshop, the flag in each step header (**Report a problem with this step
 
 ## For authors
 
-[`AGENTS.md`](AGENTS.md) holds the rules for anyone, human or AI, who writes lessons. [`docs/authoring.md`](docs/authoring.md) is the authoring guide, and [`docs/learner-review-rubric.md`](docs/learner-review-rubric.md) is the review a course passes before it is listed.
+[`AGENTS.md`](AGENTS.md) holds the rules for anyone, human or AI, who writes lessons. [`docs/authoring.md`](docs/authoring.md) is the authoring guide, and [`docs/learner-review-rubric.md`](docs/learner-review-rubric.md) is the review a course passes before it is listed. Completed reviews are kept in [`docs/reviews/`](docs/reviews/), for example the [learner review of 22 December 2026](docs/reviews/learner-review-2026-12-22.md).
 
 ## Licence
 

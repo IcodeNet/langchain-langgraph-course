@@ -218,7 +218,7 @@ The program has a short chat on `thread-a`, asks a question that depends on it, 
 - Read the checkpoints of `thread-a` and compare them with the table in the lesson.
 - In `build_chat_graph`, remove `checkpointer=checkpointer` from `compile`. Nothing fails, and the bot forgets each turn, in both threads.
 - Remove `store=store` instead. The graph fails with `AttributeError`, because the node is given `None`.
-- In `chat`, pass the same thread id for every call. The two chats are now one conversation.
+- In `main`, give every line of `script` the same thread id. The two chats are now one conversation.
 - Build the graph a second time with a new `InMemorySaver()` and read `thread-a` from it: it is empty. That is what a restart does to an in-memory saver.
 - Remove `limit=MAX_FACTS` from `saved_facts`, and put twelve facts in the store. Only ten come back.
 - Call `forget_customer(store, "cust-1001")` between two chats and watch the system prompt lose its facts while the thread keeps its messages.

@@ -187,6 +187,8 @@ Running it and resuming it:
 
 The folder holds a file `pytest.ini`. It makes pytest print each failure in a short form, so the output of the unfinished starter stays short. Leave it as it is. The tests use the in-memory saver and the scripted fake model, so they pass without Ollama.
 
+When you first run the tests on the starter, 58 of the 111 pass and 53 fail. That is expected, and nothing is broken. The tests that pass check the code that is written for you (such as `parse_answer` and `ReviewDecision`) and show how `interrupt` and `Command(resume=...)` behave on small graphs of their own, so they need none of your functions. The 53 that fail are the ones that your fifteen pieces make pass.
+
 Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/10/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
 ```sh
