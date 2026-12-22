@@ -1,4 +1,23 @@
 Copyright (c) iCode.net Limited. All rights reserved.
 
-This repository is private. No licence to copy, modify or distribute its content is granted until iCode.net Limited
-publishes the course with its own licence terms.
+This course is free and public on GitHub. You may, free of charge:
+
+- read the lessons;
+- clone or download this repository and run the course on your own computer, or in your own
+  cloud workspace, to learn from it;
+- change the code in your own copy while you work through the exercises.
+
+You may not, without written permission from iCode.net Limited:
+
+- copy, republish or redistribute the course, or any part of its lessons, exercises, tests,
+  solutions, check questions, images or videos, in any form or medium;
+- use the course, or any part of it, to build, teach or sell another course, training or product;
+- remove or change this notice.
+
+The code you write yourself while doing the exercises is yours.
+
+The course uses third-party software under its own licences; those licences apply to that
+software, not to the course.
+
+To ask about permission, or to have iCode.net Limited run this course as a workshop for your
+team, write to byron@icode.net.

@@ -130,7 +130,7 @@ In the workshop, the flag in each step header (**Report a problem with this step
 
 ## Licence
 
-Copyright iCode.net Limited. All rights reserved. See [`LICENSE`](LICENSE).
+The course is free and public on GitHub: anyone may use it to learn, free of charge, but not copy, republish or redistribute it or any part of it. Copyright iCode.net Limited, all rights reserved. See [`LICENSE`](LICENSE) for the exact terms.
 
 ## For your team
 
