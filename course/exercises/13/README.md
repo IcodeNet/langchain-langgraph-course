@@ -26,7 +26,7 @@ Layers 1 to 4 run on every change and in CI. Layer 5 runs when you change the mo
 
 ## Theory
 
-**The words, in plain English.** Everything below is checked by running it against the installed packages (`langchain` 1.7.0, `langgraph` 1.3.5, `langchain-core` 1.9.5, `pytest` 9.2.0). The bot is lesson 5's agent: [`create_agent`](https://reference.langchain.com/python/langchain/agents/factory/create_agent) with two tools, `order_status` and `return_check`, over three made-up orders.
+**The words, in plain English.** Everything below is checked by running it against the installed packages (`langchain` 1.7.1, `langgraph` 1.3.5, `langchain-core` 1.9.6, `pytest` 9.2.0). The bot is lesson 5's agent: [`create_agent`](https://reference.langchain.com/python/langchain/agents/factory/create_agent) with two tools, `order_status` and `return_check`, over three made-up orders.
 
 - A **unit test** checks one small function on its own, with no model: `can_return(30)` is `True`, `can_return(31)` is `False`.
 - A **fake model** (also called a stub or a mock) stands in for the real model in a test. `scripted("a", "b")` from `course_support.fakes` returns "a" the first time it is asked and "b" the second, and records everything it was sent in `calls`.
@@ -99,7 +99,7 @@ Report it as counts as well as a percentage: `describe_rate` gives `5 of 6 runs 
 
 `evaluate` treats the two kinds of failure differently on purpose. A run in which the agent hits its step limit (`GraphRecursionError`) is a failed run: the bot did something wrong. Any other error stops the evaluation: if Ollama is switched off, that is not a bot that has got worse, and scoring it 0 would report a regression that is not there.
 
-**Other tools.** Evaluation libraries exist. `langsmith` 0.18.0 is installed here because `langchain-core` depends on it, and it has `langsmith.evaluate`, which takes a target, a dataset and evaluators, the same pieces as this lesson ([project page](https://github.com/langchain-ai/langsmith-python)). This lesson builds the pieces in plain Python and pytest so that you can see how they work, and so that nothing needs an account or leaves your computer.
+**Other tools.** Evaluation libraries exist. `langsmith` 0.18.2 is installed here because `langchain-core` depends on it, and it has `langsmith.evaluate`, which takes a target, a dataset and evaluators, the same pieces as this lesson ([project page](https://github.com/langchain-ai/langsmith-python)). This lesson builds the pieces in plain Python and pytest so that you can see how they work, and so that nothing needs an account or leaves your computer.
 
 **What to expect from a small local model.** `python main.py` asks `llama3.2` each question three times and also uses it as the judge. A small model may skip a tool, write the answer in different words, or reply to the judge with a sentence instead of "Score: N" (the evaluation then stops with `JudgeError`; run it again, or reword `JUDGE_PROMPT`). Cases that pass 2 of 3 times are normal for a small model, and are the reason for several runs. Ollama is free; a paid provider charges for every bot call and every judge call, and `RUNS_PER_CASE` multiplies them.
 

@@ -30,7 +30,7 @@ SHORT-TERM: the checkpointer files the state of each step under the thread
 
 ## Theory
 
-**The words, in plain English.** Everything below is checked against the installed packages (langgraph 1.3.5, langgraph-checkpoint 4.4.1, langchain-core 1.9.5). The official guides are the [persistence guide](https://docs.langchain.com/oss/python/langgraph/persistence) and the [memory guide](https://docs.langchain.com/oss/python/langgraph/add-memory).
+**The words, in plain English.** Everything below is checked against the installed packages (langgraph 1.3.5, langgraph-checkpoint 4.4.1, langchain-core 1.9.6). The official guides are the [persistence guide](https://docs.langchain.com/oss/python/langgraph/persistence) and the [memory guide](https://docs.langchain.com/oss/python/langgraph/add-memory).
 
 - A **checkpointer** saves checkpoints. `InMemorySaver` (from `langgraph.checkpoint.memory`) keeps them in your program's memory. `MemorySaver` is another name for the same class.
 - A **checkpoint** holds the state, which nodes run next, and some details such as the step number. LangGraph runs in steps (lesson 8), and the checkpointer saves one checkpoint for each step, so a thread has a long list of them.
