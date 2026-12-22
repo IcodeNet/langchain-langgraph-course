@@ -112,7 +112,7 @@ From the repository root, `python -m pytest` runs the repository's own tests (of
 
 ## Live run with a real model
 
-CI never calls a real model, so `scripts/live-run.sh` runs every lesson's solution once against Ollama on your own computer. It downloads `llama3.2` and `nomic-embed-text` the first time, sets up the course and runs each lesson's demo, lesson 15's served agent (one `POST /chat`), a capstone refund that needs a person's approval, and the capstone's own evaluation (`main.py eval`). Lessons that ask a person a question get a fixed answer, so nobody needs to be at the keyboard. It writes a report to `docs/live-runs/`. It is free and takes a while on a laptop.
+CI (continuous integration: the checks GitHub runs on every change) never calls a real model, so `scripts/live-run.sh` runs every lesson's solution once against Ollama on your own computer. It downloads `llama3.2` (the chat model) and `nomic-embed-text` (the embedding model, which turns text into lists of numbers for search) the first time, sets up the course and runs each lesson's demo, lesson 15's served agent (one `POST /chat`), a capstone refund that needs a person's approval, and the capstone's own evaluation (`main.py eval`). Lessons that ask a person a question get a fixed answer, so nobody needs to be at the keyboard. It writes a report to `docs/live-runs/`, with each lesson's title, and exits with code 1 (the number a program hands back to say it failed) when any run fails. It is free and takes a while on a laptop.
 
 ```bash
 bash scripts/live-run.sh
