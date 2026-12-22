@@ -14,7 +14,7 @@ The course is accurate and careful. Its "checked by running it" claims hold up: 
 
 The weak points are about the difficulty curve, not about correctness. Lesson 14 asks for twenty functions and brings in web serving, HTTP, browser security and threads all at once. Lesson 6 introduces checkpointers and interrupts three lessons before they are taught in full. And because every test uses a fake model, nobody has yet measured how `llama3.2` does on the prompts, the structured output and the tool calls (see "Needs a real model").
 
-**Counts:** 0 blocking, 7 should fix, 16 nice to have. 14 are fixed in this branch: 13 fully and 1 partly.
+**Counts:** 0 blocking, 7 should fix, 16 nice to have. 14 are fixed in this branch: 13 fully and 1 partly. The follow-up PR #39 fixes 4 more and adds to the partial fix in lesson 15.
 
 ### Test results
 
@@ -80,7 +80,7 @@ The order in which hooks run, the node names, the `PIIMiddleware` output for eac
 
 | Issue | Kind | Severity | Fixed | File and line |
 |---|---|---|---|---|
-| The starter's output shows "35 errors" as well as failures (fixtures that call unfinished functions), and the lesson does not say why. | clarity | nice to have | no | `course/exercises/07/README.md:160` |
+| The starter's output shows "35 errors" as well as failures (fixtures that call unfinished functions), and the lesson does not say why. The lesson now gives the counts of the first run and explains a fixture error. | clarity | nice to have | yes, in #39 | `course/exercises/07/README.md:162` |
 | The lesson text uses the API's spelling "artifact" in prose, where the course's rule is British "artefact". It is the library's own term (`response_format="content_and_artifact"`, `message.artifact`), so this is a judgement call. | clarity | nice to have | no | `course/exercises/07/README.md:77` |
 
 The fake-embedding scores that the hands-on relies on were checked: "Can I swap this for another one?" tops out at 0.104 (below `MIN_SCORE`), and "How do I send an item back?" finds `returns#1` at 0.37.
@@ -101,7 +101,7 @@ The store traps (a value that is not a dictionary, the full-stop and empty label
 
 | Issue | Kind | Severity | Fixed | File and line |
 |---|---|---|---|---|
-| 58 of the starter's 111 tests already pass, and the lesson does not say that some tests check code that is written for you. | clarity | nice to have | no | `course/exercises/10/README.md:188` |
+| 58 of the starter's 111 tests already pass, and the lesson does not say that some tests check code that is written for you. Lessons 10, 11 and 15 now give the counts of the first run and say why some tests pass. | clarity | nice to have | yes, in #39 | `course/exercises/10/README.md:190`, `11/README.md:164`, `15/README.md:193` |
 
 The "before, before, after" replay, the `UnboundLocalError` for `Command(resume=None)`, the error outside a runnable context, the static breakpoint and the `response_schema` parameter were all checked.
 
@@ -134,13 +134,13 @@ The `describe_tool` one-liner in the hands-on was run and prints the three tools
 | "such as the SQLite or Postgres ones that lesson 9 names". Lesson 9 names only Postgres. | error | should fix | yes | `course/exercises/14/README.md:143` |
 | `handle_tool_error=True` was credited to lesson 13. It is taught in lesson 5. | clarity | nice to have | yes | `course/exercises/14/README.md:75` |
 | This is the biggest jump in the course: 20 functions to write, and Starlette, ASGI, uvicorn, HTTP status codes, server-sent events, CORS preflight, file modes, threads and locks all at once, none of them taught before. It is also the longest lesson (277 lines). | flow | should fix | no | `course/exercises/14/README.md` |
-| The `curl` commands quote JSON with single quotes, which does not work in Windows `cmd` or PowerShell. The lesson mentions `curl.exe` but not the quoting. | clarity | nice to have | no | `course/exercises/14/README.md:256-261` |
+| The `curl` commands quote JSON with single quotes, which does not work in Windows `cmd` or PowerShell. The lesson mentions `curl.exe` but not the quoting. It now gives `Invoke-RestMethod` forms, and `curl.exe` with the body read from a file. | clarity | nice to have | yes, in #39 | `course/exercises/14/README.md:265-279` |
 
 ### Lesson 15: Capstone
 
 | Issue | Kind | Severity | Fixed | File and line |
 |---|---|---|---|---|
-| "Nothing here is new in kind", but `ToolNode` and `InjectedState` are used for the first time here (no earlier lesson mentions them). Part 2 explains both, so the text now names them as the two new helpers. Teaching them in an earlier lesson would remove the exception. | flow | should fix | partly | `course/exercises/15/README.md:7` |
+| "Nothing here is new in kind", but `ToolNode` and `InjectedState` are used for the first time here (no earlier lesson mentions them). Part 2 explains both, so the text now names them as the two new helpers, and #39 explains each in plain English with a documentation link. Teaching them in an earlier lesson would remove the exception. | flow | should fix | partly, more in #39 | `course/exercises/15/README.md:7,58-62` |
 | `ToolNode(..., handle_tool_errors=True)` was credited to "lessons 4 and 13", which never use `ToolNode`. It now points at the `tools` node of `create_agent` and `handle_tool_error=True` (lessons 5 and 13). | error | nice to have | yes | `course/exercises/15/README.md:60` |
 
 The claims about `BagOfWordsEmbeddings` scores (0.20 and 0.52, and nothing for the colour question) and the step count of a looping run (15) were checked.
@@ -156,17 +156,17 @@ The claims about `BagOfWordsEmbeddings` scores (0.20 and 0.52, and nothing for t
 | Issue | Kind | Severity | Fixed | File and line |
 |---|---|---|---|---|
 | The README says that the fake chat model is "in `tests/fakes.py`". That file only re-exports it from `src/course_support/fakes.py`. | clarity | nice to have | yes | `README.md:97` |
-| "Run it locally" says that `npm run doctor` checks Python and Ollama. The command table says that it checks Node.js and npm, and that `npm run doctor:python` checks Python and Ollama. | clarity | nice to have | no | `README.md:48,89-90` |
+| "Run it locally" says that `npm run doctor` checks Python and Ollama. The command table says that it checks Node.js and npm, and that `npm run doctor:python` checks Python and Ollama. Both places, and lesson 1, now describe what the commands do. | clarity | nice to have | yes, in #39 | `README.md:48-51,91-92`, `course/exercises/01/README.md:131` |
 
 ## Larger problems not fixed, with a suggested fix
 
 1. **Lesson 14 is too big for one step.** Split it in two: 14a, tracing (callbacks, spans, redaction, reading the tree), and 14b, serving (Starlette, limits, locks, errors). Or keep one step and make most of the serving code written for the learner, leaving `parse_chat_request`, `ThreadLocks.hold`, `answer_chat` and `guarded` as the exercise. Each new web term (status code, header, preflight) deserves one line of explanation in a short glossary at the top.
 2. **Lesson 6 runs ahead of lessons 9 and 10.** Keep the human-approval middleware, but move most of the interrupt detail (the rules for `__interrupt__`, resume and resuming with nothing waiting) to a short "you will meet this properly in lesson 10" note, or move the approval part of lesson 6 after lesson 10.
 3. **`ToolNode` and `InjectedState` appear first in the capstone.** Add a paragraph and a test to lesson 8 or 11 that uses `ToolNode`, and one to lesson 13 that injects state into a tool, so that the capstone is purely an assembly.
-4. **Starters that pass many tests.** Add one sentence to lessons 10, 11 and 15 (and wherever more than a few starter tests pass): "Some tests already pass: they check code that is written for you." Do the same for the fixture "errors" in lesson 7.
+4. **Starters that pass many tests.** (Fixed in #39 for lessons 7, 10, 11 and 15. Lesson 13's starter passes 26 of 95 tests and lesson 14's passes 9 of 85, and neither says so yet.) Add one sentence to lessons 10, 11 and 15 (and wherever more than a few starter tests pass): "Some tests already pass: they check code that is written for you." Do the same for the fixture "errors" in lesson 7.
 5. **No real-model evidence.** The course never records a run with `llama3.2`. Before listing, run `python main.py` in lessons 3, 4, 5, 7, 8, 11, 13 and 15 (and `python main.py eval` in 15) on a laptop with Ollama, and record the pass rates and the failures in a review. Retune `MIN_SCORE` for `nomic-embed-text` in lessons 7 and 15, or say plainly what value the learner should expect.
-6. **Windows commands.** Give `curl.exe` examples with escaped double quotes (lesson 14), and check the `python -c "..."` one-liner in lesson 12 on PowerShell.
-7. **The two "doctor" commands.** Make the README say once, consistently, which command checks what.
+6. **Windows commands.** (Lesson 14 is fixed in #39. The lesson 12 one-liner is still unchecked on PowerShell.) Give `curl.exe` examples with escaped double quotes (lesson 14), and check the `python -c "..."` one-liner in lesson 12 on PowerShell.
+7. **The two "doctor" commands.** (Fixed in #39.) Make the README say once, consistently, which command checks what.
 
 ## Needs a real model
 
