@@ -45,12 +45,39 @@ EXTRA_RUNS = [
 ]
 
 
-def ollama_models() -> list[str]:
+def ollama_models() -> list[str] | None:
+    """The models Ollama has downloaded, or None when Ollama does not answer at all."""
     try:
         with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as response:
             return [m["name"] for m in json.load(response).get("models", [])]
     except OSError:
-        return []
+        return None
+
+
+def lesson_title(lesson: str, exercises: Path = EXERCISES) -> str:
+    """The lesson's title: the first heading of its README, or the folder name when there is none."""
+    readme = exercises / lesson / "README.md"
+    if readme.exists():
+        for line in readme.read_text(encoding="utf-8").splitlines():
+            if line.startswith("# "):
+                return line[2:].strip()
+    return f"Lesson {lesson}"
+
+
+def build_plan(exercises: Path = EXERCISES) -> list[tuple[str, list[str], str]]:
+    """Every run, in lesson order: each lesson with a solution once, the served lesson as one `POST /chat`, then the extra runs.
+
+    A lesson folder without `solution/main.py` (the recap) is left out.
+    """
+    lessons = sorted(p.name for p in exercises.iterdir() if (p / "solution" / "main.py").exists())
+    plan = []
+    for lesson in lessons:
+        if lesson == SERVICE_LESSON:
+            plan.append((lesson, ["POST /chat"], "the agent served over HTTP answers one question"))
+        else:
+            plan.append((lesson, [], "the lesson's own demo"))
+        plan += [run for run in EXTRA_RUNS if run[0] == lesson]
+    return plan
 
 
 def run(lesson: str, args: list[str]) -> dict:
@@ -96,6 +123,10 @@ def run_service(lesson: str = SERVICE_LESSON) -> dict:
                 break
             except OSError:
                 time.sleep(1)
+        # If our server has already stopped (for example because another program holds port 8000), the answer on
+        # that port is not lesson 15's, so report the stop instead of asking.
+        if server.poll() is not None:
+            raise OSError("the lesson's server stopped before it could answer; is another program using port 8000?")
         request = urllib.request.Request(
             "http://127.0.0.1:8000/chat",
             data=json.dumps({"thread_id": "live-1", "message": "Where is order ord-1002?"}).encode(),
@@ -130,12 +161,13 @@ def fence(text: str) -> str:
 
 def main() -> int:
     models = ollama_models()
-    if not models:
+    if models is None:
         print("Ollama does not answer at http://127.0.0.1:11434. Start the Ollama app, then run this again.")
         return 1
-    lessons = sorted(p.name for p in EXERCISES.iterdir() if (p / "solution" / "main.py").exists())
-    plan = [(lesson, [], "the lesson's own demo") for lesson in lessons if lesson != SERVICE_LESSON]
-    plan += [(SERVICE_LESSON, ["POST /chat"], "the agent served over HTTP answers one question")] + EXTRA_RUNS
+    if not models:
+        print("Ollama is running but has no models. Run `bash scripts/live-run.sh`, which downloads them first.")
+        return 1
+    plan = build_plan()
     results = []
     for lesson, args, why in plan:
         label = f"lesson {lesson}" + (f" {' '.join(args)}" if args else "")
@@ -160,18 +192,21 @@ def main() -> int:
         "",
         "An exit code of 0 means the program ran to the end. It does not mean the answer was good: read each answer.",
         "",
-        "| Lesson | Arguments | What it shows | Exit | Seconds |",
-        "|---|---|---|---|---|",
+        "| Lesson | Title | Arguments | What it shows | Exit | Seconds |",
+        "|---|---|---|---|---|---|",
     ]
     for r in results:
-        lines.append(f"| {r['lesson']} | {' '.join(r['args']) or '(none)'} | {r['why']} | {r['exit']} | {r['seconds']} |")
+        title = lesson_title(r["lesson"])
+        lines.append(f"| {r['lesson']} | {title} | {' '.join(r['args']) or '(none)'} | {r['why']} | {r['exit']} | {r['seconds']} |")
     for r in results:
-        lines += ["", f"## Lesson {r['lesson']} {' '.join(r['args'])}".rstrip(), "", "Output:", "", fence(r["stdout"])]
+        heading = f"## Lesson {r['lesson']}, {lesson_title(r['lesson'])} {' '.join(r['args'])}".rstrip()
+        lines += ["", heading, "", "Output:", "", fence(r["stdout"])]
         if r["stderr"].strip():
             lines += ["", "Errors and warnings:", "", fence(r["stderr"])]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"\n{passed} of {len(results)} runs ended without an error. Report: {path.relative_to(ROOT)}")
-    return 0
+    # Exit 1 when any run failed, so a script that calls this one can tell.
+    return 0 if passed == len(results) else 1
 
 
 if __name__ == "__main__":
