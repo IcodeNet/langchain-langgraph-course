@@ -1,0 +1,178 @@
+"""Run every lesson's solution once against a real local model, and write a report.
+
+The tests use fake models, so they cannot show whether a real model follows the lessons' prompts. This script runs
+each lesson's solution `main.py` the way a learner would, with Ollama and the models the lessons name
+(`llama3.2` and `nomic-embed-text`). It also runs the capstone's own evaluation (`main.py eval`). It writes what
+happened to `docs/live-runs/live-run-<date>.md`.
+
+Run it with the course's own Python, after `npm run setup` in `course/`:
+
+    bash scripts/live-run.sh
+
+A lesson that waits for a person's answer gets a fixed one (see ANSWERS), so the run needs nobody at the keyboard.
+Each run has a time limit (TIMEOUT_SECONDS). A small local model answers slowly on a laptop, and it may answer
+differently from one run to the next, so read a failure as "look at this lesson", not as proof of a bug.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import platform
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXERCISES = ROOT / "course" / "exercises"
+OUT_DIR = ROOT / "docs" / "live-runs"
+TIMEOUT_SECONDS = 600
+OUTPUT_LIMIT = 4000  # characters of output kept per run in the report
+
+# The fixed answers given to lessons that ask a person a question.
+ANSWERS = {
+    "06": "y\n",  # "Approve? [y/N]"
+    "10": "approve\n",  # "approve, edit AMOUNT or reject REASON"
+    "16": "approve\napprove\napprove\n",  # the capstone: the same question, for each refund waiting
+}
+
+# Extra runs: (lesson, arguments, what the run shows).
+EXTRA_RUNS = [
+    ("16", ["Please refund order ord-1004."], "the capstone asks a person to approve a refund over £50"),
+    ("16", ["eval"], "the capstone's own evaluation of its cases"),
+]
+
+
+def ollama_models() -> list[str]:
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+            return [m["name"] for m in json.load(response).get("models", [])]
+    except OSError:
+        return []
+
+
+def run(lesson: str, args: list[str]) -> dict:
+    script = EXERCISES / lesson / "solution" / "main.py"
+    started = time.monotonic()
+    try:
+        done = subprocess.run(
+            [sys.executable, str(script), *args],
+            cwd=script.parent,
+            input=ANSWERS.get(lesson, ""),
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_SECONDS,
+        )
+        code, out, err = done.returncode, done.stdout, done.stderr
+    except subprocess.TimeoutExpired as error:
+        code = "timeout"
+        out = error.stdout.decode() if isinstance(error.stdout, bytes) else (error.stdout or "")
+        err = f"Stopped after {TIMEOUT_SECONDS} seconds."
+    return {
+        "lesson": lesson,
+        "args": args,
+        "exit": code,
+        "seconds": round(time.monotonic() - started, 1),
+        "stdout": out[-OUTPUT_LIMIT:],
+        "stderr": err[-OUTPUT_LIMIT:],
+    }
+
+
+SERVICE_LESSON = "15"  # "Running it as a service": the agent served over HTTP
+
+
+def run_service(lesson: str = SERVICE_LESSON) -> dict:
+    """Lesson 15 serves the agent over HTTP: start it, ask one question on `POST /chat`, then stop it."""
+    script = EXERCISES / lesson / "solution" / "main.py"
+    started = time.monotonic()
+    server = subprocess.Popen([sys.executable, str(script)], cwd=script.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    code, answer = "no answer", ""
+    try:
+        for _ in range(60):
+            try:
+                urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2)
+                break
+            except OSError:
+                time.sleep(1)
+        request = urllib.request.Request(
+            "http://127.0.0.1:8000/chat",
+            data=json.dumps({"thread_id": "live-1", "message": "Where is order ord-1002?"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            answer = response.read().decode()
+            code = 0
+    except OSError as error:
+        answer = f"The request failed: {error}"
+    finally:
+        server.terminate()
+        try:
+            out, err = server.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            out, err = server.communicate()
+    return {
+        "lesson": lesson,
+        "args": ["POST /chat"],
+        "exit": code,
+        "seconds": round(time.monotonic() - started, 1),
+        "stdout": (f"Reply: {answer}\n\nServer output:\n{out}")[-OUTPUT_LIMIT:],
+        "stderr": err[-OUTPUT_LIMIT:],
+    }
+
+
+def fence(text: str) -> str:
+    return "```text\n" + (text.strip().replace("```", "'''") or "(nothing)") + "\n```"
+
+
+def main() -> int:
+    models = ollama_models()
+    if not models:
+        print("Ollama does not answer at http://127.0.0.1:11434. Start the Ollama app, then run this again.")
+        return 1
+    lessons = sorted(p.name for p in EXERCISES.iterdir() if (p / "solution" / "main.py").exists())
+    plan = [(lesson, [], "the lesson's own demo") for lesson in lessons if lesson != SERVICE_LESSON]
+    plan += [(SERVICE_LESSON, ["POST /chat"], "the agent served over HTTP answers one question")] + EXTRA_RUNS
+    results = []
+    for lesson, args, why in plan:
+        label = f"lesson {lesson}" + (f" {' '.join(args)}" if args else "")
+        print(f"Running {label} ...", flush=True)
+        result = run_service() if lesson == SERVICE_LESSON and args == ["POST /chat"] else run(lesson, args)
+        result["why"] = why
+        results.append(result)
+        print(f"  exit {result['exit']} after {result['seconds']} s", flush=True)
+
+    passed = sum(r["exit"] == 0 for r in results)
+    stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M")
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = OUT_DIR / f"live-run-{stamp}.md"
+    lines = [
+        f"# Live run, {stamp}",
+        "",
+        "Every lesson's solution, run once against a real local model through Ollama, by `scripts/live_run.py`.",
+        "",
+        f"- **Computer:** {platform.system()} {platform.machine()}, Python {platform.python_version()}",
+        f"- **Ollama models:** {', '.join(models)}",
+        f"- **Result:** {passed} of {len(results)} runs ended without an error (exit code 0).",
+        "",
+        "An exit code of 0 means the program ran to the end. It does not mean the answer was good: read each answer.",
+        "",
+        "| Lesson | Arguments | What it shows | Exit | Seconds |",
+        "|---|---|---|---|---|",
+    ]
+    for r in results:
+        lines.append(f"| {r['lesson']} | {' '.join(r['args']) or '(none)'} | {r['why']} | {r['exit']} | {r['seconds']} |")
+    for r in results:
+        lines += ["", f"## Lesson {r['lesson']} {' '.join(r['args'])}".rstrip(), "", "Output:", "", fence(r["stdout"])]
+        if r["stderr"].strip():
+            lines += ["", "Errors and warnings:", "", fence(r["stderr"])]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"\n{passed} of {len(results)} runs ended without an error. Report: {path.relative_to(ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

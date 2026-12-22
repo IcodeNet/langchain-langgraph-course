@@ -110,6 +110,16 @@ From the repository root, `python -m pytest` runs the repository's own tests (of
 
 `.github/workflows/links.yml` checks external links: on pull requests, the links in changed Markdown files (blocking); weekly, every link, with a PR for moved pages and an issue for dead ones. Nothing merges automatically.
 
+## Live run with a real model
+
+CI never calls a real model, so `scripts/live-run.sh` runs every lesson's solution once against Ollama on your own computer. It downloads `llama3.2` and `nomic-embed-text` the first time, sets up the course and runs each lesson's demo, lesson 15's served agent (one `POST /chat`), a capstone refund that needs a person's approval, and the capstone's own evaluation (`main.py eval`). Lessons that ask a person a question get a fixed answer, so nobody needs to be at the keyboard. It writes a report to `docs/live-runs/`. It is free and takes a while on a laptop.
+
+```bash
+bash scripts/live-run.sh
+```
+
+An exit code of 0 in the report means the program ran to the end, not that the answer was good, so read the answers. A small local model may answer differently from one run to the next.
+
 ## Reporting a problem
 
 In the workshop, the flag in each step header (**Report a problem with this step**) opens a new issue with the step, track and versions filled in. You can also open one from the repository's **Issues** tab (the repository is private, so you need to be signed in with access to it). Never include keys, tokens or connection strings.
