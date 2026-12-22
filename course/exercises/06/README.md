@@ -237,7 +237,7 @@ The program asks the agent, and when the model asks for `place_order` it prints 
 
 - Answer `n`, and read how the model reacts to the rejection.
 - Ask for 50 mugs and answer `y`. The cap blocks the order after your approval, which is the reason for a hard limit behind a human check.
-- Look for the email in the saved conversation: add `print(agent.get_state({"configurable": {"thread_id": "demo"}}).values["messages"][0].content)` at the end of `main()`. It shows `[REDACTED_EMAIL]`, because the masking changes the state itself. (The audit log does not show it: it records only counts, tool calls and tool results.)
+- Look for the email in the saved conversation. Run it with a question that contains an email address, for example `python main.py "I am Jo, jo@example.com. Please order 3 of MUG-01."` (the default question has none). Add `print(agent.get_state({"configurable": {"thread_id": "demo"}}).values["messages"][0].content)` at the end of `main()`. It shows `[REDACTED_EMAIL]`, because the masking changes the state itself. (The audit log does not show it: it records only counts, tool calls and tool results.)
 - Ask a question that needs no order ("How many PEN-03 are in stock?") and see that no approval is asked.
 - Change the order of the list in `make_support_agent`, for example put `cap_order_size` before the audit log, and see which tests fail.
 - Set `max_model_calls=2` and ask a question that needs two tools.

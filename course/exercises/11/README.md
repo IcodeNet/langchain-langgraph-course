@@ -161,6 +161,8 @@ Running it:
 
 The folder holds a file `pytest.ini`. It makes pytest print each failure in a short form, so the output of the unfinished starter stays short. Leave it as it is. The tests use plain Python nodes, the scripted fake model and the in-memory saver, so they pass without Ollama.
 
+When you first run the tests on the starter, 18 of the 69 pass and 51 fail. That is expected, and nothing is broken. The tests that pass check the code that is written for you (such as `lookup_order` and `start_input`) and show how LangGraph treats subgraphs on small graphs of their own, so they need none of your functions. The 51 that fail are the ones that your fourteen pieces make pass.
+
 Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/11/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
 ```sh
