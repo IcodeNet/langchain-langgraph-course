@@ -16,7 +16,7 @@ Build **LangChain and LangGraph: build LLM apps and agents in Python** as an Ico
 4. **British English** in every learner-facing word: colour, behaviour, organisation, catalogue, licence (noun), artefact. Code identifiers keep the libraries' own spelling.
 5. **Present tense only.** Lessons, READMEs, docs, code comments, test names and UI text describe what exists now and why, as if written fresh today. Never mention history: no "was step NN", "formerly", "renamed", "replaces", "moved from", "previously", "now does X instead of Y", and no references to old commits. Name planned work only as a plan ("Lesson 9 covers persistence"). History belongs in commit messages and PR descriptions.
 6. **Explain every term** the first time a lesson uses it, in plain English: LLM, token, tool call, checkpoint, middleware, RAG, MCP and the rest. Keep the technical term; add the explanation beside it.
-7. **Private repository, learner-facing content.** Course files carry no internal project names, ticket numbers, tooling names or planning references. A learner can read every word.
+7. **Public repository, learner-facing content.** Course files carry no internal project names, ticket numbers, tooling names or planning references. A learner can read every word.
 
 ## Course structure
 - `course/` is a standalone npm project that runs the Python course. The engine is pinned by commit in `course/icode/engine.json`; change the pin only in its own reviewed PR, after `npm test` passes on the new commit.

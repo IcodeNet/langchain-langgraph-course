@@ -60,7 +60,7 @@ A step that can cost money declares `cost` in `lab.json`, and the workshop shows
 
 `kind` is `paid` (the step itself uses paid resources) or `paid-optional` (only its live tests do). The lesson states what is created, how it is charged, how to shut it down and how to verify nothing remains. Set-up and shutdown scripts run as course actions in `course.json`, with a typed confirmation for anything destructive, and an indicator banner shows while resources exist (see the engine's `docs/course-operations.md`). A free course has none of these.
 
-A paid **course** (one sold rather than free) is a separate matter: its repository is private and its `LICENSE` is replaced before anything is published.
+A free **course** is public, with the licence of this repository: free to use, not to copy. A paid **course** (one sold rather than free) is a separate matter: its repository is private and its `LICENSE` is replaced before anything is published.
 
 ## Microsoft Learn boxes (optional)
 
