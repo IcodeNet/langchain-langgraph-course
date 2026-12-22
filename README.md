@@ -88,6 +88,8 @@ npm start        # opens the workshop at http://127.0.0.1:5173
 
 Pick a lesson, edit **Your code** (`main.py`), then choose **Run tests**. The tests run with `pytest` inside the course's virtual environment, using fake models. Your work and progress are saved in `course/.workshop/` (git-ignored). **Reset your code to the starter** restores the starter and keeps a backup.
 
+New to Icode Workshop? Watch the narrated walkthrough, filmed with this course: the [90-second version](https://github.com/IcodeNet/Icode-workshop/blob/main/docs/video/workshop-how-it-works-90s.mp4) or the [full 3-minute tour](https://github.com/IcodeNet/Icode-workshop/blob/main/docs/video/workshop-how-it-works-3min.mp4) of lessons, check questions, tests, reset, compare and the rest. The voice is AI-generated.
+
 To update, run `git pull && npm start` in `course/`.
 
 ### Run it in the cloud (GitHub Codespaces)
