@@ -68,7 +68,7 @@ Every lesson defaults to `llama3.2` through Ollama, and its tests pin that defau
 
 A tool's arguments reach an Ollama model through the Ollama Python client, which keeps only a property's `type`, `items`, `description` and `enum`. An optional field (`int | None`) is described by pydantic with `anyOf` and so reaches the model with no type at all. Give such a field a plain type for the model with `WithJsonSchema`, keep its checks in the pydantic model, and test the schema with `convert_to_openai_tool`, as lesson 16's `RefundArgs` does.
 
-From `course/`, `bash ../scripts/live-run.sh` runs every solution against Ollama and writes a report to `docs/live-runs/` (see the README), and `bash ../scripts/live-run.sh <model>` runs lessons 13 and 16 with that model. The report names only the course's models. Before a report is committed, check it for personal paths and names and replace them (a path becomes `<course>`).
+From `course/`, `bash ../scripts/live-run.sh` runs every solution against Ollama and writes a report to `docs/live-runs/` (see the README), and `bash ../scripts/live-run.sh <model>` runs lessons 13 and 16 with that model. `LIVE_RUN_TIMEOUT_SECONDS` raises the 600-second limit for each run, which a larger model can need. The report names only the course's models. Before a report is committed, check it for personal paths and names and replace them (a path becomes `<course>`).
 
 ## Microsoft Learn boxes (optional)
 

@@ -154,6 +154,12 @@ bash scripts/live-run.sh qwen3.5
 
 The script downloads that model as well and sets the environment variable `COURSE_CHAT_MODEL` (a setting that a terminal passes to the programs it starts), which lessons 13 and 16 read in place of `llama3.2`; every other lesson keeps `llama3.2`. Any chat model from the [Ollama library that supports tools](https://ollama.com/search?c=tools) works, and a larger one needs more memory and time. A learner can set `COURSE_CHAT_MODEL` in the same way when running those lessons by hand.
 
+The [third run of 22 December 2026](docs/live-runs/live-run-2026-12-22-2102.md) uses `qwen3.5` in lessons 13 and 16. The capstone's evaluation passed 18 of 18 runs (100%), and the £75 refund waits for a person's approval (in a live run, the script's fixed answer approves it). Lesson 13's evaluation does not finish within the limit of 10 minutes (600 seconds) that each run has, because the larger model answers more slowly. To give each run longer, set `LIVE_RUN_TIMEOUT_SECONDS`:
+
+```bash
+LIVE_RUN_TIMEOUT_SECONDS=1800 bash scripts/live-run.sh qwen3.5
+```
+
 The report lists only the Ollama models that the course uses (`llama3.2`, `nomic-embed-text` and any model named in `COURSE_CHAT_MODEL`), and gives the number of the other models on the computer without their names, because a model's name can be private.
 
 ## Reporting a problem

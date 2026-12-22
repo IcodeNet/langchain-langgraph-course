@@ -165,3 +165,26 @@ def test_the_shell_script_trims_the_model_name_and_skips_a_blank_one(tmp_path):
     for blank in (run("   "), run(env_model="  ")):
         assert blank.count("pulled=") == 2  # llama3.2 and nomic-embed-text only
         assert "variable=unset" in blank
+
+
+def test_timeout_is_600_seconds_when_unset_or_blank():
+    assert live_run.timeout_seconds({}) == 600
+    assert live_run.timeout_seconds({"LIVE_RUN_TIMEOUT_SECONDS": ""}) == 600
+    assert live_run.timeout_seconds({"LIVE_RUN_TIMEOUT_SECONDS": "  "}) == 600
+
+
+def test_timeout_takes_a_whole_number_of_seconds():
+    assert live_run.timeout_seconds({"LIVE_RUN_TIMEOUT_SECONDS": "1800"}) == 1800
+    assert live_run.timeout_seconds({"LIVE_RUN_TIMEOUT_SECONDS": " 30 "}) == 30
+
+
+def test_timeout_refuses_values_that_are_not_a_whole_number_above_0():
+    for bad in ("abc", "1.5", "0", "-5", "+5", "1e3"):
+        assert live_run.timeout_seconds({"LIVE_RUN_TIMEOUT_SECONDS": bad}) is None, bad
+
+
+def test_main_refuses_a_bad_timeout_before_any_run(monkeypatch, capsys):
+    monkeypatch.setenv("LIVE_RUN_TIMEOUT_SECONDS", "-5")
+    monkeypatch.setattr(live_run, "ollama_models", lambda: (_ for _ in ()).throw(AssertionError("no run may start")))
+    assert live_run.main() == 1
+    assert "LIVE_RUN_TIMEOUT_SECONDS must be a whole number of seconds above 0" in capsys.readouterr().out
