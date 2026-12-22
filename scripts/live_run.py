@@ -77,7 +77,7 @@ def chat_model_override() -> str | None:
 
 
 def same_model(listed: str, wanted: str) -> bool:
-    """Whether a model that Ollama lists is the model wanted: `llama3.2:latest` is `llama3.2`, and `gemma4:12b` is only `gemma4:12b`.
+    """Whether a model that Ollama lists is the model wanted: `llama3.2:latest` is `llama3.2`, and `llama3.2:1b` is only `llama3.2:1b`.
 
     A tag is the part after a colon in the last segment of the name (after the last `/`), so the colon of a registry's port, as in
     `localhost:5000/foo`, is not a tag: that name means `localhost:5000/foo:latest`.
