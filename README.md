@@ -94,7 +94,7 @@ From `course/`:
 | `npm run test:tools` | Unit tests for the runner scripts in `icode/` |
 | `npm run certificate -- --name "Your name"` | Issues your certificate of completion once every hands-on step passes |
 
-From the repository root, `python -m pytest` runs the repository's own tests (the fake chat model in `tests/fakes.py`) with the course's environment active.
+From the repository root, `python -m pytest` runs the repository's own tests (of the fake chat model, which lives in `src/course_support/fakes.py`) with the course's environment active.
 
 ## Continuous integration
 
@@ -111,7 +111,7 @@ In the workshop, the flag in each step header (**Report a problem with this step
 
 ## For authors
 
-[`AGENTS.md`](AGENTS.md) holds the rules for anyone, human or AI, who writes lessons. [`docs/authoring.md`](docs/authoring.md) is the authoring guide, and [`docs/learner-review-rubric.md`](docs/learner-review-rubric.md) is the review a course passes before it is listed.
+[`AGENTS.md`](AGENTS.md) holds the rules for anyone, human or AI, who writes lessons. [`docs/authoring.md`](docs/authoring.md) is the authoring guide, and [`docs/learner-review-rubric.md`](docs/learner-review-rubric.md) is the review a course passes before it is listed. Completed reviews are kept in [`docs/reviews/`](docs/reviews/), for example the [learner review of 22 December 2026](docs/reviews/learner-review-2026-12-22.md).
 
 ## Licence
 

@@ -150,7 +150,7 @@ Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` 
 python main.py "Why is the sky blue?"
 ```
 
-The answer appears piece by piece. Its wording can differ from run to run, and a small model sometimes gets facts wrong. That is why the tests check your code, the messages it sends and the way it joins the pieces, and not the model's wording. Try changing `persona` in `main()` to `"pirate"` and watch the answer change. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
+The answer appears piece by piece. Its wording can differ from run to run, and a small model sometimes gets facts wrong. That is why the tests check your code, the messages it sends and the way it joins the pieces, and not the model's wording. Try passing `persona="pirate"` to `stream_answer` in `main()` and watch the answer change. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
 
 ## Recap and next
 

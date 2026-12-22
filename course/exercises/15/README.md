@@ -4,7 +4,7 @@
 
 You have built the parts of a support bot one at a time. This lesson, the **capstone** (the last piece of a course, which puts the earlier pieces together in one finished thing), builds the whole bot for the shop: **one graph** that answers questions about the shop's policies from its documents, looks up orders with tools, remembers customers between conversations, pauses for a person before it pays a large refund, stops itself when it goes round in circles, is scored against a small list of questions, and writes a trace that holds no secrets.
 
-Nothing here is new in kind. Each skill comes from an earlier lesson, copied into this lesson's `main.py` in a simpler form, because a lesson never imports another lesson. What is new is how the parts fit, and the **seams**: the places where one part hands work to another, where most real faults hide. A refund tool that is safe on its own is not safe if the graph can reach it without the approval step. A memory that is correct for one customer is not correct if two customers can share a conversation by choosing the same name. So most of the lesson is about those joins, and every one of them has a test.
+Nothing here is new in kind, apart from two small LangGraph helpers that Part 2 explains, `ToolNode` and `InjectedState`. Each skill comes from an earlier lesson, copied into this lesson's `main.py` in a simpler form, because a lesson never imports another lesson. What is new is how the parts fit, and the **seams**: the places where one part hands work to another, where most real faults hide. A refund tool that is safe on its own is not safe if the graph can reach it without the approval step. A memory that is correct for one customer is not correct if two customers can share a conversation by choosing the same name. So most of the lesson is about those joins, and every one of them has a test.
 
 | Skill | Lesson | Where it is in this one |
 |---|---|---|
@@ -57,7 +57,7 @@ Two tools look up orders, `order_status` and `return_check`. Each order has an *
 
 The model must not decide whose order to look up, so the customer id does not come from the model. A tool argument marked `Annotated[str, InjectedState("customer_id")]` is **injected**: LangGraph fills it in from the graph's state, and it is left out of the schema that the model sees. Checked by running it: the schema of `order_status` has one property, `order_id`; and when a scripted model called the tool with an extra `customer_id` of another customer, the tool still ran as the customer of the run and answered `Unknown order 'ord-2001'.` An order that belongs to someone else gives exactly the same answer as an order that does not exist, so a customer cannot find out which order ids exist by trying them.
 
-`ToolNode([...], handle_tool_errors=True)` is LangGraph's ready-made node that runs tool calls. It runs the tool calls of the last message and turns a `ToolException` into a `ToolMessage` with the status `error`, so the model is told ("Unknown order") and the run carries on (lessons 4 and 13).
+`ToolNode([...], handle_tool_errors=True)` is LangGraph's ready-made node that runs tool calls. It runs the tool calls of the last message and turns a `ToolException` into a `ToolMessage` with the status `error`, so the model is told ("Unknown order") and the run carries on, as the `tools` node of `create_agent` does for a tool built with `handle_tool_error=True` (lessons 5 and 13).
 
 ### Part 3: memory (lesson 9)
 
