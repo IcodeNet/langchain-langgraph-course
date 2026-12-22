@@ -17,7 +17,7 @@ The report names only the models that the course uses. Ollama lists every model 
 private (a model made for an employer, for example), so the report gives the number of the other models and not their names.
 
 A lesson that waits for a person's answer gets a fixed one (see ANSWERS), so the run needs nobody at the keyboard.
-Each run has a time limit (TIMEOUT_SECONDS). A small local model answers slowly on a laptop, and it may answer
+Each run has a time limit (TIMEOUT_SECONDS, 600 seconds unless LIVE_RUN_TIMEOUT_SECONDS sets another). A small local model answers slowly on a laptop, and it may answer
 differently from one run to the next, so read a failure as "look at this lesson", not as proof of a bug.
 """
 
@@ -37,7 +37,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 EXERCISES = ROOT / "course" / "exercises"
 OUT_DIR = ROOT / "docs" / "live-runs"
-TIMEOUT_SECONDS = 600
+# Seconds each run may take. A larger model can need longer: set LIVE_RUN_TIMEOUT_SECONDS (for example 1800) to raise it.
+TIMEOUT_SECONDS = int(os.environ.get("LIVE_RUN_TIMEOUT_SECONDS", "").strip() or 600)
 OUTPUT_LIMIT = 4000  # characters of output kept per run in the report
 
 # The models that the lessons use. A name without a tag, such as `llama3.2`, means the tag `latest`, as it does in Ollama.
