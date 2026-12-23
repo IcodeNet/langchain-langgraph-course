@@ -4,6 +4,8 @@ request, and the extra capstone runs straight after the capstone. No model and n
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import live_run  # noqa: E402
@@ -226,9 +228,43 @@ def test_only_the_lessons_that_read_the_variable_take_its_model():
     assert live_run.model_cell(reads["16"], "qwen3.5") == f"qwen3.5 (chat), {reads['16']['embedding']} (embeddings)"
 
 
+def test_a_model_name_that_is_not_a_plain_string_stops_with_a_message_that_says_what_to_write(tmp_path):
+    forms = {
+        "31": 'MODEL_NAME: str = "llama3.2"\n',
+        "32": 'import os\nMODEL_NAME = os.environ.get("X", "llama3.2")\n',
+        "33": 'MODEL_NAME = "llama3.2"\nEMBEDDING_MODEL_NAME = "nomic-" + "embed-text"\n',
+    }
+    for lesson, code in forms.items():
+        (tmp_path / lesson / "solution").mkdir(parents=True)
+        (tmp_path / lesson / "solution" / "main.py").write_text(code, encoding="utf-8")
+    for lesson, name, example in (("31", "MODEL_NAME", "llama3.2"), ("32", "MODEL_NAME", "llama3.2"), ("33", "EMBEDDING_MODEL_NAME", "nomic-embed-text")):
+        with pytest.raises(live_run.ModelNameError) as raised:
+            live_run.lesson_models(lesson, tmp_path)
+        assert str(raised.value).startswith(f'Lesson {lesson}: {name} in solution/main.py must be a plain string, such as {name} = "{example}"')
+
+
+def test_the_live_run_stops_before_any_run_when_a_model_name_cannot_be_read(monkeypatch, tmp_path, capsys):
+    (tmp_path / "04" / "solution").mkdir(parents=True)
+    (tmp_path / "04" / "solution" / "main.py").write_text('MODEL_NAME: str = "llama3.2"\n', encoding="utf-8")
+    read = live_run.lesson_models
+    monkeypatch.setattr(live_run, "lesson_models", lambda lesson: read(lesson, tmp_path))  # the real reader, on this folder
+    monkeypatch.setattr(live_run, "OUT_DIR", tmp_path / "live-runs")
+    monkeypatch.setattr(live_run, "ollama_models", lambda: ["llama3.2:latest"])
+    monkeypatch.setattr(live_run, "build_plan", lambda: [("04", [], "demo")])
+    started = []
+    monkeypatch.setattr(live_run, "run", lambda lesson, args: started.append(lesson))
+    assert live_run.main() == 1
+    assert 'Lesson 04: MODEL_NAME in solution/main.py must be a plain string, such as MODEL_NAME = "llama3.2"' in capsys.readouterr().out
+    assert started == []
+    assert not (tmp_path / "live-runs").exists()  # no report was written
+
+
 def test_every_lesson_in_the_course_names_its_chat_model():
     for lesson, _, _ in live_run.build_plan():
-        assert live_run.lesson_models(lesson)["chat"], lesson
+        assert live_run.lesson_models(lesson)["chat"], (
+            f'Lesson {lesson}: set MODEL_NAME in solution/main.py to a plain string, such as MODEL_NAME = "llama3.2", '
+            "so that the live-run report can name the lesson's chat model."
+        )
 
 
 def test_the_report_gives_every_run_the_model_it_ran_with(monkeypatch, tmp_path):
