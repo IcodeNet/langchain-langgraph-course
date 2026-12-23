@@ -121,7 +121,6 @@ def test_start_input_sets_every_key_that_a_run_changes():
         "order_report": "",
         "return_report": "",
         "hops": 0,
-        "last_specialist": "",
         "status": "",
         "answer": "",
     }
@@ -337,7 +336,6 @@ def state_with(**changes):
         "question": "Where is it?",
         "order_id": MUG,
         "hops": 0,
-        "last_specialist": "",
         "order_report": "",
         "return_report": "",
     }
@@ -348,8 +346,8 @@ def test_the_supervisor_asks_the_model_with_the_question_the_order_the_reports_a
     model = scripted("orders", "returns", "finish")
     node = make_supervisor_node(model)
     node(state_with())
-    node(state_with(order_report="O", hops=1, last_specialist="orders"))
-    node(state_with(order_report="O", return_report="R", hops=2, last_specialist="returns"))
+    node(state_with(order_report="O", hops=1))
+    node(state_with(order_report="O", return_report="R", hops=2))
     first, second, third = model.calls
     assert isinstance(first[0], SystemMessage)
     assert first[0].text == SUPERVISOR_PROMPT
@@ -365,28 +363,29 @@ def test_the_supervisor_asks_the_model_with_the_question_the_order_the_reports_a
 def test_a_hand_off_goes_to_the_specialist_and_counts():
     for choice in ("orders", "returns"):
         node = make_supervisor_node(scripted(choice, choice))
-        assert node(state_with(hops=0)) == Command(goto=choice, update={"hops": 1, "last_specialist": choice})
-        assert node(state_with(hops=2)) == Command(goto=choice, update={"hops": 3, "last_specialist": choice})
+        assert node(state_with(hops=0)) == Command(goto=choice, update={"hops": 1})
+        assert node(state_with(hops=2)) == Command(goto=choice, update={"hops": 3})
 
 
 def test_the_supervisor_treats_a_missing_hops_as_zero():
     node = make_supervisor_node(scripted("orders"))
     state = state_with()
     del state["hops"]
-    del state["last_specialist"]
-    assert node(state) == Command(goto="orders", update={"hops": 1, "last_specialist": "orders"})
+    assert node(state) == Command(goto="orders", update={"hops": 1})
 
 
-def test_the_supervisor_does_not_send_the_specialist_of_the_last_hand_off_again():
-    # Nothing has changed since that specialist reported, so a second visit would write the same report.
-    model = scripted("orders", "returns")
+def test_the_supervisor_refuses_any_choice_that_is_not_in_the_choices_left():
+    # A specialist that has reported would write the same report again, because nothing has changed since. That holds for
+    # every specialist that has reported, not only the one of the last hand-off.
+    model = scripted("orders", "orders", "returns", "returns")
     node = make_supervisor_node(model)
-    assert node(state_with(order_report="O", hops=1, last_specialist="orders")) == Command(goto="escalate")
-    # The other specialist is a hand-off as usual.
-    assert node(state_with(order_report="O", hops=1, last_specialist="orders")) == Command(
-        goto="returns", update={"hops": 2, "last_specialist": "returns"}
-    )
-    assert len(model.calls) == 2
+    assert node(state_with(order_report="O", hops=1)) == Command(goto="escalate")  # orders reported on the last hand-off
+    both = state_with(order_report="O", return_report="R", hops=2)
+    assert node(both) == Command(goto="escalate")  # orders reported, though returns had the last hand-off
+    assert node(both) == Command(goto="escalate")  # returns reported too
+    # A specialist that is still in the choices left is a hand-off as usual.
+    assert node(state_with(order_report="O", hops=1)) == Command(goto="returns", update={"hops": 2})
+    assert len(model.calls) == 4  # the model was asked each time: the refusal reads its reply
 
 
 def test_finish_goes_to_finish_only_when_there_is_a_report():
@@ -407,7 +406,7 @@ def test_the_stop_rule_hands_over_to_a_person_before_asking_the_model():
     assert node(state_with(hops=MAX_HOPS)) == Command(goto="escalate")
     assert node(state_with(hops=MAX_HOPS + 4)) == Command(goto="escalate")
     assert model.calls == []
-    assert node(state_with(hops=MAX_HOPS - 1)) == Command(goto="orders", update={"hops": MAX_HOPS, "last_specialist": "orders"})
+    assert node(state_with(hops=MAX_HOPS - 1)) == Command(goto="orders", update={"hops": MAX_HOPS})
     assert len(model.calls) == 1
 
 
@@ -502,30 +501,59 @@ def test_a_model_that_keeps_naming_the_same_specialist_does_not_get_it_again():
     assert model.calls[1][1].text.endswith("Choices left: returns, finish")  # the model was offered the returns specialist
 
 
-def test_a_supervisor_that_never_finishes_is_stopped_by_the_hop_count():
-    graph, model, _ = make_graph(*["orders", "returns", "orders", "returns", "orders"])
+def test_orders_returns_orders_goes_to_a_person_at_the_third_choice():
+    # The orders specialist has reported, so the third `orders` is not in the choices left, and the question goes to a person
+    # after two hand-offs: the hop count is never reached.
+    graph, model, _ = make_graph("orders", "returns", "orders")
     result = ask_support(graph, "t1", "Where is it?", MUG)
+    assert result == SupportResult("escalated", ESCALATION_ANSWER, 2)
+    assert len(model.calls) == 3
+    assert model.calls[2][1].text.endswith("Choices left: finish")  # the model was offered only finish
+
+
+def test_a_supervisor_that_alternates_for_ever_goes_to_a_person_at_the_third_choice_too():
+    graph, model, _ = make_graph(*["returns", "orders"] * 10)
+    result = ask_support(graph, "t1", "Where is it?", MUG)
+    assert result == SupportResult("escalated", ESCALATION_ANSWER, 2)
+    assert len(model.calls) == 3
+
+
+def test_the_hop_count_still_stops_a_specialist_that_is_offered_again_and_again():
+    # The second line of defence. A specialist that writes an empty report (after a change to its code, for example) has not
+    # reported as far as `choices_left` can tell, so it stays in the choices left. Only the hop count ends that run.
+    calls = []
+
+    def silent_orders(state):
+        calls.append("orders")
+        return {"order_report": ""}
+
+    graph = StateGraph(SupportState)
+    model = scripted(*["orders"] * 20)
+    graph.add_node("supervisor", make_supervisor_node(model))
+    graph.add_node("orders", silent_orders)
+    graph.add_node("returns", make_returns_node(build_returns_graph()))
+    graph.add_node("finish", finish_node)
+    graph.add_node("escalate", escalate_node)
+    graph.add_edge(START, "supervisor")
+    graph.add_edge("orders", "supervisor")
+    graph.add_edge("returns", "supervisor")
+    graph.add_edge("finish", END)
+    graph.add_edge("escalate", END)
+    result = ask_support(graph.compile(), "t1", "Where is it?", MUG)
     assert result == SupportResult("escalated", ESCALATION_ANSWER, MAX_HOPS)
+    assert calls == ["orders"] * MAX_HOPS
     assert len(model.calls) == MAX_HOPS  # it did not ask the model a fourth time
-
-
-def test_a_supervisor_that_alternates_for_ever_is_stopped_too():
-    graph, model, _ = make_graph(*["orders", "returns"] * 10)
-    result = ask_support(graph, "t1", "Where is it?", MUG)
-    assert result.status == "escalated"
-    assert result.hand_offs == MAX_HOPS
-    assert len(model.calls) == MAX_HOPS
 
 
 def test_the_longest_run_stays_far_inside_the_recursion_limit():
     graph, *_ = make_graph(*["orders", "returns"] * 10)
     steps = [step for step in graph.stream(start_input("q", MUG), thread_config("t1"), stream_mode="updates")]
-    assert len(steps) == 8  # supervisor, three times (specialist, supervisor), escalate
+    assert len(steps) == 6  # supervisor, two times (specialist, supervisor), escalate
 
 
-def test_the_longest_run_of_8_steps_needs_a_recursion_limit_of_9():
-    # LangGraph checks the limit once more after the last step, so a run of 8 steps fails with a limit of 8.
-    for limit, passes in ((8, False), (9, True)):
+def test_the_longest_run_of_6_steps_needs_a_recursion_limit_of_7():
+    # LangGraph checks the limit once more after the last step, so a run of 6 steps fails with a limit of 6.
+    for limit, passes in ((6, False), (7, True)):
         graph, *_ = make_graph(*["orders", "returns"] * 10)
         config = {**thread_config("t1"), "recursion_limit": limit}
         if passes:

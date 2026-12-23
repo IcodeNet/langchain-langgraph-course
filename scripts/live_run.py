@@ -12,7 +12,8 @@ Run it with the course's own Python, after `npm run setup` in `course/`:
 Lessons 13 and 16 read the environment variable `COURSE_CHAT_MODEL`: set it to the name of another Ollama model, such as
 `qwen3.5`, and those two lessons use it in place of `llama3.2`. `bash scripts/live-run.sh qwen3.5` sets it and downloads
 the model first. The report says which model each lesson ran with: it reads `MODEL_NAME` (and `EMBEDDING_MODEL_NAME`, where
-there is one) from each lesson's own `solution/main.py`, and uses `COURSE_CHAT_MODEL` in place of `MODEL_NAME` only for the
+there is one) from each lesson's own `solution/main.py`, where each must be a plain string such as `MODEL_NAME = "llama3.2"`
+(any other form stops the run before it starts, with a message that names the lesson), and uses `COURSE_CHAT_MODEL` in place of `MODEL_NAME` only for the
 lessons whose code reads that variable.
 
 The report names only the models that the course uses. Ollama lists every model on the computer, and a name there can be
@@ -129,12 +130,29 @@ def lesson_title(lesson: str, exercises: Path = EXERCISES) -> str:
     return f"Lesson {lesson}"
 
 
+class ModelNameError(ValueError):
+    """A lesson sets `MODEL_NAME` or `EMBEDDING_MODEL_NAME` in a form that cannot be read without running the lesson's code."""
+
+    def __init__(self, lesson: str, name: str) -> None:
+        example = "nomic-embed-text" if name == "EMBEDDING_MODEL_NAME" else "llama3.2"
+        super().__init__(
+            f"Lesson {lesson}: {name} in solution/main.py must be a plain string, such as {name} = \"{example}\", with no type "
+            "and nothing worked out when the lesson runs. The live run reads the model's name from the code without running it, "
+            "so it cannot read any other form."
+        )
+
+
 def lesson_models(lesson: str, exercises: Path = EXERCISES) -> dict:
     """What a lesson's `solution/main.py` says about its models, read from the code without running it.
 
     Returns `chat` (the value of `MODEL_NAME`, or None when the code sets none), `embedding` (the value of
     `EMBEDDING_MODEL_NAME`, or None) and `reads_variable` (True when the code names `COURSE_CHAT_MODEL`, so that the variable
     can take the place of `MODEL_NAME`).
+
+    Each name must be set as a plain string, such as `MODEL_NAME = "llama3.2"`. Any other form, such as one with a type
+    (`MODEL_NAME: str = "llama3.2"`) or a value that is worked out when the lesson runs (`os.environ.get(...)`), raises
+    `ModelNameError`, which names the lesson and what to write. The code is read without running it, so the value of such a
+    form is unknown, and a report that guessed would name the wrong model or none.
     """
     script = exercises / lesson / "solution" / "main.py"
     found: dict = {"chat": None, "embedding": None, "reads_variable": False}
@@ -142,10 +160,17 @@ def lesson_models(lesson: str, exercises: Path = EXERCISES) -> dict:
         return found
     names = {"MODEL_NAME": "chat", "EMBEDDING_MODEL_NAME": "embedding"}
     for node in ast.walk(ast.parse(script.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id in names:
-                    found[names[target.id]] = node.value.value
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets, value = [node.target], None  # a type in the line is a form that this script does not read
+        else:
+            targets, value = [], None
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id in names:
+                if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+                    raise ModelNameError(lesson, target.id)
+                found[names[target.id]] = value.value
         if isinstance(node, ast.Constant) and node.value == CHAT_MODEL_VARIABLE:
             found["reads_variable"] = True
     return found
@@ -296,7 +321,12 @@ def main() -> int:
         return 1
     override = chat_model_override()
     plan = build_plan()
-    models_of = {lesson: lesson_models(lesson) for lesson in dict.fromkeys(lesson for lesson, _, _ in plan)}
+    try:
+        models_of = {lesson: lesson_models(lesson) for lesson in dict.fromkeys(lesson for lesson, _, _ in plan)}
+    except ModelNameError as error:
+        # Stop before any run: a report would otherwise name the wrong model for this lesson.
+        print(error)
+        return 1
     variable_lessons = [lesson for lesson, found in models_of.items() if found["reads_variable"]]
     chat_model = override or ", ".join(sorted({chat_model_of(models_of[lesson], None) for lesson in variable_lessons}))
     other_models = sorted({chat_model_of(found, None) for lesson, found in models_of.items() if lesson not in variable_lessons})
