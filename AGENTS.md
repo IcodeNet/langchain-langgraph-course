@@ -5,14 +5,14 @@ Build **LangChain and LangGraph: build LLM apps and agents in Python** as an Ico
 
 ## Source of truth
 - This file holds durable repository rules, not chat history.
-- `README.md` states what the course is and how to run it; `course/course.json` defines its modules and step order; each lesson (`course/exercises/<NN>/README.md`) defines a step's scope; `course/outline/` holds the title, learning goal and status of each of the 15 lessons, and each stub links to its written lesson.
+- `README.md` states what the course is and how to run it; `course/course.json` defines its modules and step order; each lesson (`course/exercises/<NN>/README.md`) defines a step's scope; `course/outline/` holds the title, learning goal and status of each of the 16 lessons, and each stub links to its written lesson.
 - `docs/authoring.md` is the authoring guide; `docs/learner-review-rubric.md` is the review a course passes before it is listed.
 - Do not invent decisions. When instructions conflict, ask rather than silently changing scope.
 
 ## Rules that never change
 1. **Python first.** The one track is `python`. Lessons, starters, tests and solutions are Python. Other languages are a later, separate decision.
 2. **Fakes in tests.** Tests use `course_support.fakes` (`scripted(...)`, `tool_call_message(...)`), never a real model, never the network. LangChain's own fake chat models do not implement `bind_tools`, so `ScriptedChatModel` does.
-3. **No keys in CI.** CI has no API key and no Ollama, and a lesson's tests pass without either. Keep CI small: the repository has 2,000 free Actions minutes a month.
+3. **No keys in CI.** CI has no API key and no Ollama, and a lesson's tests pass without either. Keep CI small: it runs on every pull request.
 4. **British English** in every learner-facing word: colour, behaviour, organisation, catalogue, licence (noun), artefact. Code identifiers keep the libraries' own spelling.
 5. **Present tense only.** Lessons, READMEs, docs, code comments, test names and UI text describe what exists now and why, as if written fresh today. Never mention history: no "was step NN", "formerly", "renamed", "replaces", "moved from", "previously", "now does X instead of Y", and no references to old commits. Name planned work only as a plan ("Lesson 9 covers persistence"). History belongs in commit messages and PR descriptions.
 6. **Explain every term** the first time a lesson uses it, in plain English: LLM, token, tool call, checkpoint, middleware, RAG, MCP and the rest. Keep the technical term; add the explanation beside it.
@@ -21,7 +21,7 @@ Build **LangChain and LangGraph: build LLM apps and agents in Python** as an Ico
 ## Course structure
 - `course/` is a standalone npm project that runs the Python course. The engine is pinned by commit in `course/icode/engine.json`; change the pin only in its own reviewed PR, after `npm test` passes on the new commit.
 - The Python code of the course lives at the repository root: `pyproject.toml` pins the direct dependencies exactly, `requirements.lock` pins everything (regenerate it with `uv pip compile pyproject.toml --universal --python-version 3.11 -o requirements.lock`), and `src/course_support/` is the package the lessons' tests import. `tests/` holds the repository's own tests.
-- Modules are listed in `course/course.json`. Each module is a block of two-digit step IDs and ends with exactly one recap step. Lesson N keeps ID `N`; recap steps take the free IDs from `16`, listed last in their module. A module gets its recap when its last lesson is written.
+- Modules are listed in `course/course.json`. Each module is a block of two-digit step IDs and ends with exactly one recap step. Lesson N keeps ID `N`; recap steps take the next free ID after the course's last lesson, listed last in their module. A module gets its recap when its last lesson is written.
 - Each step folder holds `lab.json` (`"runtime": "python"`, `"entry": "main.py"`), `README.md`, `problem/` (failing starter and tests) and `solution/` (passing). The test files are identical in both. Step logic stays inside its step. A step's tests are named `test_*.py`.
 - Each lesson has a stub in `course/outline/NN-slug/README.md` with its title, learning goal and status: "To be written" until the lesson exists. Writing the lesson adds it to `course/exercises/NN/` and `course.json`, sets the stub to "Written" with a link to the lesson, and updates the README's lesson table.
 - Dependencies are exact versions in `pyproject.toml`. Check the versions on PyPI before each lesson that needs a new package, and update `requirements.lock` in the same PR.
