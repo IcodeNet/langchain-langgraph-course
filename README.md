@@ -8,6 +8,30 @@ The 16 lessons build from a first model call to a capstone: a support agent that
 
 > **Liked the course? We run it as a training workshop for your team.** The iCode team teaches it as a two-day training workshop, led by the team, on your own machines. We also offer a fixed-price **AI Engineering Assurance Audit** of an AI system you already run (from £4,500 + VAT, the UK sales tax), with a [sample report](https://icode.net/ai-assurance/sample-report/) you can read first. See [icode.net/training](https://icode.net/training/) and [icode.net/ai-assurance](https://icode.net/ai-assurance/), or write to [byron@icode.net](mailto:byron@icode.net).
 
+## What it looks like
+
+These are real captures of the course as it runs today in Icode Workshop, in a browser window 1,600 pixels wide.
+
+![The course home page: the list of 16 lessons and the recap in Module 1, each with a circle that fills in as you finish it, and a Start the course button.](docs/screenshots/course-home-modules-and-lessons.webp)
+
+*The course home: every lesson in order, with your progress beside each one.*
+
+![Lesson 4, Tools and tool calling: the lesson text on the left and, on the right, the workbench with the starter code in main.py and a Run tests button.](docs/screenshots/lesson-04-beside-its-workspace.webp)
+
+*A lesson beside its workbench: you read on the left and write your code on the right.*
+
+![Lesson 5, The first agent, after the step's code is complete: the Test results panel says Tests passing, and the step's badge reads Your code: passing.](docs/screenshots/lesson-05-tests-passing.webp)
+
+*A step's tests passing: the tests use fake models, so they need no model, no API key and no network.*
+
+![A check question in lesson 4 answered correctly: answer B is marked as the correct answer, and a Why section explains that a model only writes messages and your program runs the tool.](docs/screenshots/lesson-04-check-question-answered.webp)
+
+*A check question answered: each answer comes with an explanation of why it is right.*
+
+![Lesson 16, the capstone: the lesson explains the support agent you build from the earlier lessons, beside the starter code that wires it together.](docs/screenshots/lesson-16-capstone.webp)
+
+*The capstone, lesson 16: one support agent that brings together retrieval, tools, memory and human approval.*
+
 ## The lessons
 
 All 16 lessons are written. The outline, with each lesson's learning goal, is kept in [`course/outline/`](course/outline/README.md).
@@ -64,6 +88,8 @@ npm start        # opens the workshop at http://127.0.0.1:5173
 
 Pick a lesson, edit **Your code** (`main.py`), then choose **Run tests**. The tests run with `pytest` inside the course's virtual environment, using fake models. Your work and progress are saved in `course/.workshop/` (git-ignored). **Reset your code to the starter** restores the starter and keeps a backup.
 
+New to Icode Workshop? Watch the narrated walkthrough, filmed with this course: the [90-second version](https://github.com/IcodeNet/Icode-workshop/blob/main/docs/video/workshop-how-it-works-90s.mp4) or the [full 3-minute tour](https://github.com/IcodeNet/Icode-workshop/blob/main/docs/video/workshop-how-it-works-3min.mp4) of lessons, check questions, tests, reset, compare and the rest. The voice is AI-generated.
+
 To update, run `git pull && npm start` in `course/`.
 
 ### Run it in the cloud (GitHub Codespaces)
@@ -110,9 +136,35 @@ From the repository root, `python -m pytest` runs the repository's own tests (of
 
 `.github/workflows/links.yml` checks external links: on pull requests, the links in changed Markdown files (blocking); weekly, every link, with a PR for moved pages and an issue for dead ones. Nothing merges automatically.
 
+## Live run with a real model
+
+CI (continuous integration: the checks GitHub runs on every change) never calls a real model, so `scripts/live-run.sh` runs every lesson's solution once against Ollama on your own computer. It downloads `llama3.2` (the chat model) and `nomic-embed-text` (the embedding model, which turns text into lists of numbers for search) the first time, sets up the course and runs each lesson's demo, lesson 15's served agent (one `POST /chat`), a capstone refund that needs a person's approval, and the capstone's own evaluation (`main.py eval`). Lessons that ask a person a question get a fixed answer, so nobody needs to be at the keyboard. It writes a report to `docs/live-runs/`, with each lesson's title, and exits with code 1 (the number a program hands back to say it failed) when any run fails. It is free and takes a while on a laptop.
+
+```bash
+bash scripts/live-run.sh
+```
+
+An exit code of 0 in the report means the program ran to the end, not that the answer was good, so read the answers. A small local model may answer differently from one run to the next. The reports are kept in [`docs/live-runs/`](docs/live-runs/), for example the [first run of 22 December 2026](docs/live-runs/live-run-2026-12-22-1338.md) and the [second run that day](docs/live-runs/live-run-2026-12-22-1914.md), both with `llama3.2`. Lessons 13 and 16 print a line for each failed evaluation run, with the checks that failed, so a report shows why a case fails as well as how often.
+
+`llama3.2` finishes nearly every run, but it is weak at using tools over several steps, so the evaluations of lessons 13 and 16 stay well below their bar of 80%. To try a stronger free local model in those two lessons, name it:
+
+```bash
+bash scripts/live-run.sh qwen3.5
+```
+
+The script downloads that model as well and sets the environment variable `COURSE_CHAT_MODEL` (a setting that a terminal passes to the programs it starts), which lessons 13 and 16 read in place of `llama3.2`; every other lesson keeps `llama3.2`. Any chat model from the [Ollama library that supports tools](https://ollama.com/search?c=tools) works, and a larger one needs more memory and time. A learner can set `COURSE_CHAT_MODEL` in the same way when running those lessons by hand.
+
+The [third run of 22 December 2026](docs/live-runs/live-run-2026-12-22-2102.md) uses `qwen3.5` in lessons 13 and 16. The capstone's evaluation passed 18 of 18 runs (100%), and the £75 refund waits for a person's approval (in a live run, the script's fixed answer approves it). Lesson 13's evaluation does not finish within the limit of 10 minutes (600 seconds) that each run has, because the larger model answers more slowly. To give each run longer, set `LIVE_RUN_TIMEOUT_SECONDS`:
+
+```bash
+LIVE_RUN_TIMEOUT_SECONDS=1800 bash scripts/live-run.sh qwen3.5
+```
+
+The report lists only the Ollama models that the course uses (`llama3.2`, `nomic-embed-text` and any model named in `COURSE_CHAT_MODEL`), and gives the number of the other models on the computer without their names, because a model's name can be private.
+
 ## Reporting a problem
 
-In the workshop, the flag in each step header (**Report a problem with this step**) opens a new issue with the step, track and versions filled in. You can also open one from the repository's **Issues** tab (the repository is private, so you need to be signed in with access to it). Never include keys, tokens or connection strings.
+In the workshop, the flag in each step header (**Report a problem with this step**) opens a new issue with the step, track and versions filled in. You can also open one from the repository's **Issues** tab (you need to be signed in to GitHub). Never include keys, tokens or connection strings.
 
 ## For authors
 
@@ -120,7 +172,7 @@ In the workshop, the flag in each step header (**Report a problem with this step
 
 ## Licence
 
-Copyright iCode.net Limited. All rights reserved. See [`LICENSE`](LICENSE).
+The course is free and public on GitHub: anyone may use it to learn, free of charge, but not copy, republish or redistribute it or any part of it. Copyright iCode.net Limited, all rights reserved. See [`LICENSE`](LICENSE) for the exact terms.
 
 ## For your team
 

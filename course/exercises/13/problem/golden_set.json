@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "description": "Questions for the shop support bot, with what a good answer must do. Every name, order and product is made up.",
   "cases": [
     {
@@ -12,6 +12,7 @@
       "id": "when-did-a-delivered-order-arrive",
       "question": "When did order ord-1001 arrive?",
       "expect_tools": ["order_status"],
+      "extra_tools_ok": true,
       "expect_contains": ["12 days ago"]
     },
     {

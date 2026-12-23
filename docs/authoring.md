@@ -60,7 +60,15 @@ A step that can cost money declares `cost` in `lab.json`, and the workshop shows
 
 `kind` is `paid` (the step itself uses paid resources) or `paid-optional` (only its live tests do). The lesson states what is created, how it is charged, how to shut it down and how to verify nothing remains. Set-up and shutdown scripts run as course actions in `course.json`, with a typed confirmation for anything destructive, and an indicator banner shows while resources exist (see the engine's `docs/course-operations.md`). A free course has none of these.
 
-A paid **course** (one sold rather than free) is a separate matter: its repository is private and its `LICENSE` is replaced before anything is published.
+A free **course** is public, with the licence of this repository: free to use, not to copy. A paid **course** (one sold rather than free) is a separate matter: its repository is private and its `LICENSE` is replaced before anything is published.
+
+## Real models
+
+Every lesson defaults to `llama3.2` through Ollama, and its tests pin that default with fake models. A lesson whose evaluation needs more than a small model can manage (lessons 13 and 16) also reads the environment variable `COURSE_CHAT_MODEL`, so a learner can try a stronger free local model without editing the code; a test pins the default when the variable is not set and checks the override when it is. Its lesson says what to expect from `llama3.2` and shows the command for another model.
+
+A tool's arguments reach an Ollama model through the Ollama Python client, which keeps only a property's `type`, `items`, `description` and `enum`. An optional field (`int | None`) is described by pydantic with `anyOf` and so reaches the model with no type at all. Give such a field a plain type for the model with `WithJsonSchema`, keep its checks in the pydantic model, and test the schema with `convert_to_openai_tool`, as lesson 16's `RefundArgs` does.
+
+From `course/`, `bash ../scripts/live-run.sh` runs every solution against Ollama and writes a report to `docs/live-runs/` (see the README), and `bash ../scripts/live-run.sh <model>` runs lessons 13 and 16 with that model. `LIVE_RUN_TIMEOUT_SECONDS` raises the 600-second limit for each run, which a larger model can need. The report names only the course's models. Before a report is committed, check it for personal paths and names and replace them (a path becomes `<course>`).
 
 ## Microsoft Learn boxes (optional)
 
