@@ -44,10 +44,17 @@ MAX_HOPS = 3
 # 8 it fails, because LangGraph checks the limit once more after the last step). 25 is a safety net that it never reaches.
 RECURSION_LIMIT = 25
 
+# The supervisor's instructions. A small model chooses better from a short, fixed list: one line for each specialist with what
+# it can tell, and a reminder that a specialist answers from the same order data every time. The message that goes with it lists
+# the choices that are left (see `choices_left`), so the model is not offered a specialist that has already reported.
 SUPERVISOR_PROMPT = (
-    "You lead a shop's support team. You have two specialists: orders (where an order is and when it arrived) and "
-    "returns (whether an item can be sent back). Read the question and the reports so far, and reply with one word only: "
-    "orders, returns or finish. Reply finish when the reports answer the question."
+    "You lead a shop's support team and choose who works next on a customer's question.\n"
+    "Specialists:\n"
+    "- orders: says where the order is and when it was delivered.\n"
+    "- returns: says whether the item can be sent back.\n"
+    "A specialist reads the same order every time, so asking one again tells you nothing new.\n"
+    "Read the question, the reports so far and the choices left. Reply with one word only, taken from the choices left "
+    "(orders, returns or finish). Reply finish when the reports answer every part of the question."
 )
 
 # Demo text for the lesson: the promise of "2 working days" is made up, and a real shop would use its own service level.
@@ -63,9 +70,10 @@ class SupportState(TypedDict):
     """The state of the support graph, the parent graph: the data that its nodes share.
 
     The caller sends `question` and `order_id`. `order_report` and `return_report` are what the two specialists write
-    back, `hops` counts the hand-offs to specialists, and `status` (`answered` or `escalated`) and `answer` are the result.
-    None of the keys has a reducer, so an update replaces what was there. A key that no node has set yet may be missing,
-    so a node reads it with `state.get(...)`.
+    back, `hops` counts the hand-offs to specialists, `last_specialist` names the specialist of the last hand-off (empty
+    before the first), and `status` (`answered` or `escalated`) and `answer` are the result. None of the keys has a
+    reducer, so an update replaces what was there. A key that no node has set yet may be missing, so a node reads it with
+    `state.get(...)`.
     """
 
     question: str
@@ -73,6 +81,7 @@ class SupportState(TypedDict):
     order_report: str
     return_report: str
     hops: int
+    last_specialist: str
     status: str
     answer: str
 
@@ -135,8 +144,8 @@ def start_input(question: str, order_id: str) -> dict[str, Any]:
     """The input of a new question. A blank question or an unknown order raises `ValueError`, before anything runs.
 
     It sets every key that a run changes, not only `question` and `order_id`. With a checkpointer, the state of a
-    thread is kept between questions, so `hops` and the two reports of the last question would still be there, and
-    the supervisor would start the new question with the old counts and the old answers.
+    thread is kept between questions, so `hops`, `last_specialist` and the two reports of the last question would still
+    be there, and the supervisor would start the new question with the old counts and the old answers.
     """
     cleaned = question.strip()
     if not cleaned:
@@ -148,9 +157,18 @@ def start_input(question: str, order_id: str) -> dict[str, Any]:
         "order_report": "",
         "return_report": "",
         "hops": 0,
+        "last_specialist": "",
         "status": "",
         "answer": "",
     }
+
+
+def choices_left(state: SupportState) -> list[str]:
+    """The choices that the supervisor offers the model: the specialists that have not reported yet, in the order of
+    `SPECIALISTS`, then `finish` once there is at least one report. With both reports in, only `finish` is left."""
+    reports = reports_of(state)
+    left = [name for name in SPECIALISTS if name not in reports]
+    return left + ["finish"] if reports else left
 
 
 def edges_of(graph: CompiledStateGraph) -> set[tuple[str, str, bool]]:
@@ -242,12 +260,16 @@ def parse_choice(text: str) -> str:
 # Make the supervisor node. `make_supervisor_node(model)` returns a function `supervisor_node(state)` that returns a `Command`.
 # 1. The stop rule comes first: when `state.get("hops", 0)` is `MAX_HOPS` or more, return `Command(goto="escalate")` without asking
 #    the model. A supervisor that counts its hand-offs cannot loop for ever.
-# 2. Otherwise ask the model: `model.invoke([SystemMessage(SUPERVISOR_PROMPT), HumanMessage(<text>)])`, where the text is three lines:
-#    `Question: <question>`, `Order: <order id>` and `Reports so far: <reports>`. The reports are `none yet`, or each report as
-#    `<specialist>: <text>` joined with `; ` (use `reports_of(state)`).
-# 3. Read the reply with `parse_choice`. For `orders` or `returns` return `Command(goto=<the choice>, update={"hops": <hops + 1>})`: a hand-off,
-#    which goes to a specialist and counts. For `finish`, when there is at least one report, return `Command(goto="finish")`. For
-#    everything else (including `finish` with no report at all) return `Command(goto="escalate")`.
+# 2. Otherwise ask the model: `model.invoke([SystemMessage(SUPERVISOR_PROMPT), HumanMessage(<text>)])`, where the text is four lines:
+#    `Question: <question>`, `Order: <order id>`, `Reports so far: <reports>` and `Choices left: <choices>`. The reports are `none yet`,
+#    or each report as `<specialist>: <text>` joined with `; ` (use `reports_of(state)`). The choices are `choices_left(state)` joined
+#    with `, `.
+# 3. Read the reply with `parse_choice`. The specialist of the last hand-off (`state.get("last_specialist", "")`) is never sent again
+#    straight away: nothing has changed since it reported, so it would write the same report. When the model names it, return
+#    `Command(goto="escalate")`. For another specialist return
+#    `Command(goto=<the choice>, update={"hops": <hops + 1>, "last_specialist": <the choice>})`: a hand-off, which goes to a specialist
+#    and counts. For `finish`, when there is at least one report, return `Command(goto="finish")`. For everything else (including
+#    `finish` with no report at all) return `Command(goto="escalate")`.
 # The return annotation lists every node that `goto` may name, so that LangGraph can draw the edges and check them.
 def make_supervisor_node(
     model: BaseChatModel,
