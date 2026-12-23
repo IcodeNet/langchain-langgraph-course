@@ -152,13 +152,19 @@ An exit code of 0 in the report means the program ran to the end, not that the a
 bash scripts/live-run.sh qwen3.5
 ```
 
-The script downloads that model as well and sets the environment variable `COURSE_CHAT_MODEL` (a setting that a terminal passes to the programs it starts), which lessons 13 and 16 read in place of `llama3.2`; every other lesson keeps `llama3.2`. Any chat model from the [Ollama library that supports tools](https://ollama.com/search?c=tools) works, and a larger one needs more memory and time. A learner can set `COURSE_CHAT_MODEL` in the same way when running those lessons by hand.
+The script downloads that model as well and sets the environment variable `COURSE_CHAT_MODEL` (a setting that a terminal passes to the programs it starts), which lessons 13 and 16 read in place of `llama3.2`; every other lesson, lessons 4 and 5 among them, keeps `llama3.2` (the `MODEL_NAME` in its `main.py`), whatever `COURSE_CHAT_MODEL` says. Any chat model from the [Ollama library that supports tools](https://ollama.com/search?c=tools) works, and a larger one needs more memory and time. A learner can set `COURSE_CHAT_MODEL` in the same way when running those lessons by hand.
 
-The [third run of 22 December 2026](docs/live-runs/live-run-2026-12-22-2102.md) uses `qwen3.5` in lessons 13 and 16. The capstone's evaluation passed 18 of 18 runs (100%), and the £75 refund waits for a person's approval (in a live run, the script's fixed answer approves it). Lesson 13's evaluation does not finish within the limit of 10 minutes (600 seconds) that each run has, because the larger model answers more slowly. To give each run longer, set `LIVE_RUN_TIMEOUT_SECONDS`:
+The [third run of 22 December 2026](docs/live-runs/live-run-2026-12-22-2102.md) uses `qwen3.5` in lessons 13 and 16. The capstone's evaluation passed 18 of 18 runs (100%), and the £75 refund waits for a person's approval (in a live run, the script's fixed answer approves it). Lesson 13's evaluation does not finish within the limit of 10 minutes (600 seconds) that each run has. The cause is not known yet: the capstone's evaluation, with the same model and the same 18 runs, finishes in about 2 minutes, but lesson 13 also asks the model to judge some answers (its rubric scorer), and it prints its results only at the end, so a run that is stopped leaves no output. To give each run longer, set `LIVE_RUN_TIMEOUT_SECONDS`:
 
 ```bash
 LIVE_RUN_TIMEOUT_SECONDS=1800 bash scripts/live-run.sh qwen3.5
 ```
+
+The [run of 23 December 2026](docs/live-runs/live-run-2026-12-23-1057.md) uses `qwen3.5` in lessons 13 and 16 and the default limit of 600 seconds. Three findings from the runs so far:
+
+- **Lessons 4 and 5 give a wrong price.** On `llama3.2`, in every run so far, both call the right tools and then say "Three MUG-01 cost £25.50 each", when £25.50 is the price of all three. The run still ends with exit code 0.
+- **Lesson 11 hands its demo question to a person.** On `llama3.2`, in every run so far, the supervisor asks the orders specialist three times and never the returns specialist, so it reaches its limit of three hand-offs and escalates. The graph does what it is built to do, and the answer is weak.
+- **Lesson 13 times out with `qwen3.5`** in both runs that use it. A run with `LIVE_RUN_TIMEOUT_SECONDS=1800` shows whether it is slow or stuck.
 
 The report lists only the Ollama models that the course uses (`llama3.2`, `nomic-embed-text` and any model named in `COURSE_CHAT_MODEL`), and gives the number of the other models on the computer without their names, because a model's name can be private.
 

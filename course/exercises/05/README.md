@@ -190,13 +190,15 @@ Each unfinished function in the starter has a line `__tracebackhide__ = True`. I
 
 Run the tests. They use a scripted fake that plays a model that asks for tools, makes mistakes and recovers, so they pass without Ollama.
 
-Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/05/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
+Then try the real thing. This lesson uses the model `llama3.2`, a small free model from the Ollama library, named by `MODEL_NAME` near the top of `main.py`. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer; the download is a couple of gigabytes). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/05/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
 ```sh
 python main.py "How many MUG-01 are in stock, and what do 3 of them cost?"
 ```
 
 The program prints each step as it happens. A small model usually asks for the right tools, and sometimes it does not, which you can see in the lines: a skipped tool, a mistyped product code followed by an error and a second try. Try a question that needs no tool ("Hello"), a product that does not exist ("How many of ABC-99 are in stock?") and a question that needs both tools. Then pass `max_tool_rounds=1` to `stream_steps` in `main()` and ask the two-tool question again, to see the step limit. Add a tool of your own (for example one that returns the shop's opening hours), add it to `make_tools`, and ask about it. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
+
+Read the numbers in the answer, not only the tool lines. In the course's live runs with `llama3.2` (their reports are in `docs/live-runs/`), the model asks for both tools with the right arguments, `price_for` returns £25.50, and the answer is "Three MUG-01 cost £25.50 each." £25.50 is the price of all three (`PRICES_PENCE` holds 850 pence, £8.50, for one mug), so every tool call worked and the answer is still wrong. A program that ends without an error has not proved that its answer is right.
 
 ## Recap and next
 
