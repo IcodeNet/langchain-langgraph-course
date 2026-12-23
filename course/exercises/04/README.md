@@ -191,7 +191,7 @@ python main.py "How many MUG-01 are in stock, and what do 3 of them cost?"
 
 The program prints each tool request, each tool result and the final answer. A small model usually asks for the right tools, and sometimes it does not: it may skip a tool and guess, or mistype a product code, which you can see in the `tool says:` lines as an error that the model then reacts to. Try a question that needs no tool, such as "Hello", and one with a product that does not exist, such as "How many of ABC-99 are in stock?". Add a tool of your own (for example one that returns the shop's opening hours), add it to `make_tools`, and ask about it. If the command fails with a connection error, Ollama is not running: start the Ollama app, or run `ollama serve`.
 
-Read the numbers in the answer, not only the tool lines. In the course's live runs with `llama3.2` (their reports are in `docs/live-runs/`), the model asks for both tools with the right arguments, `price_for` returns £25.50, and the answer is "Three MUG-01 cost £25.50 each." £25.50 is the price of all three (`PRICES_PENCE` holds 850 pence, £8.50, for one mug), so every tool call worked and the answer is still wrong. A program that ends without an error has not proved that its answer is right.
+Read the numbers in the answer, not only the tool lines. In the course's live runs with `llama3.2` (their reports are in `docs/live-runs/`), the model asks for both tools with the right arguments, `price_for` returns £25.50, and the answer is "Three MUG-01 cost £25.50 each." £25.50 is the price of all three (`PRICES_PENCE` holds 850 pence, £8.50, for one mug), so every tool call succeeds and the answer is still wrong. A program that ends without an error has not proved that its answer is right.
 
 ## Recap and next
 

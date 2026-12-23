@@ -164,7 +164,7 @@ The [run of 23 December 2026](docs/live-runs/live-run-2026-12-23-1057.md) uses `
 
 - **Lessons 4 and 5 give a wrong price.** On `llama3.2`, in every run so far, both call the right tools and then say "Three MUG-01 cost £25.50 each", when £25.50 is the price of all three. The run still ends with exit code 0.
 - **Lesson 11 hands its demo question to a person.** On `llama3.2`, in every run so far, the supervisor asks the orders specialist three times and never the returns specialist, so it reaches its limit of three hand-offs and escalates. The graph does what it is built to do, and the answer is weak.
-- **Lesson 13 times out with `qwen3.5`** in both runs that use it. A run with `LIVE_RUN_TIMEOUT_SECONDS=1800` shows whether it is slow or stuck.
+- **Lesson 13 times out with `qwen3.5`** in both runs that use it. A run with `LIVE_RUN_TIMEOUT_SECONDS=1800` shows whether it finishes within 30 minutes. If it times out again, that is still not proof that it is stuck, because a slow run and a stuck run give the same timeout and empty output.
 
 The report lists only the Ollama models that the course uses (`llama3.2`, `nomic-embed-text` and any model named in `COURSE_CHAT_MODEL`), and gives the number of the other models on the computer without their names, because a model's name can be private.
 
