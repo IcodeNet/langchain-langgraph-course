@@ -101,12 +101,12 @@ def test_the_report_names_only_the_course_models_and_counts_the_others(monkeypat
     monkeypatch.delenv(live_run.CHAT_MODEL_VARIABLE, raising=False)
     listed = ["nomic-embed-text:latest", "llama3.2:latest", "gemma4:12b", "private-assistant:latest", "mistral:latest"]
     monkeypatch.setattr(live_run, "ollama_models", lambda: listed)
-    monkeypatch.setattr(live_run, "build_plan", lambda: [("01", [], "demo")])
+    monkeypatch.setattr(live_run, "build_plan", lambda: [("01", [], "demo"), ("13", [], "demo")])
     monkeypatch.setattr(live_run, "run", lambda lesson, args: {"lesson": lesson, "args": args, "exit": 0, "seconds": 0.1, "stdout": "", "stderr": ""})
     assert live_run.main() == 0
     report = next((tmp_path / "live-runs").glob("live-run-*.md")).read_text(encoding="utf-8")
     assert "- **Ollama models:** nomic-embed-text:latest, llama3.2:latest (and 3 other models, not named here)" in report
-    assert "- **Chat model of lessons 13 and 16:** llama3.2 (the default)" in report
+    assert "- **Chat model of lesson 13:** llama3.2 (the default)" in report
     for private in ("gemma4", "private-assistant", "mistral"):
         assert private not in report
 
@@ -116,7 +116,7 @@ def test_the_report_names_the_chat_model_chosen_with_the_environment_variable(mo
     monkeypatch.setattr(live_run, "OUT_DIR", tmp_path / "live-runs")
     monkeypatch.setenv(live_run.CHAT_MODEL_VARIABLE, " gemma4:12b ")
     monkeypatch.setattr(live_run, "ollama_models", lambda: ["llama3.2:latest", "gemma4:12b", "private-assistant:latest"])
-    monkeypatch.setattr(live_run, "build_plan", lambda: [("01", [], "demo")])
+    monkeypatch.setattr(live_run, "build_plan", lambda: [("01", [], "demo"), ("13", [], "demo"), ("16", [], "demo")])
     monkeypatch.setattr(live_run, "run", lambda lesson, args: {"lesson": lesson, "args": args, "exit": 0, "seconds": 0.1, "stdout": "", "stderr": ""})
     assert live_run.main() == 0
     report = next((tmp_path / "live-runs").glob("live-run-*.md")).read_text(encoding="utf-8")
@@ -188,3 +188,73 @@ def test_main_refuses_a_bad_timeout_before_any_run(monkeypatch, capsys):
     monkeypatch.setattr(live_run, "ollama_models", lambda: (_ for _ in ()).throw(AssertionError("no run may start")))
     assert live_run.main() == 1
     assert "LIVE_RUN_TIMEOUT_SECONDS must be a whole number of seconds above 0" in capsys.readouterr().out
+
+
+def fake_report(monkeypatch, tmp_path, plan, override=None):
+    """Writes a report for `plan` with every run faked, reading each lesson's models from the real lessons, and returns it."""
+    monkeypatch.setattr(live_run, "ROOT", tmp_path)
+    monkeypatch.setattr(live_run, "OUT_DIR", tmp_path / "live-runs")
+    if override is None:
+        monkeypatch.delenv(live_run.CHAT_MODEL_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(live_run.CHAT_MODEL_VARIABLE, override)
+    monkeypatch.setattr(live_run, "ollama_models", lambda: ["llama3.2:latest"])
+    monkeypatch.setattr(live_run, "build_plan", lambda: plan)
+    monkeypatch.setattr(live_run, "run", lambda lesson, args: {"lesson": lesson, "args": args, "exit": 0, "seconds": 0.1, "stdout": "", "stderr": ""})
+    live_run.main()
+    return next((tmp_path / "live-runs").glob("live-run-*.md")).read_text(encoding="utf-8")
+
+
+def test_each_lessons_models_come_from_its_own_code(tmp_path):
+    (tmp_path / "21" / "solution").mkdir(parents=True)
+    (tmp_path / "21" / "solution" / "main.py").write_text(
+        'MODEL_NAME = "small-chat"\nEMBEDDING_MODEL_NAME = "small-embed"\nCHAT_MODEL_VARIABLE = "COURSE_CHAT_MODEL"\n', encoding="utf-8"
+    )
+    (tmp_path / "22" / "solution").mkdir(parents=True)
+    (tmp_path / "22" / "solution" / "main.py").write_text('MODEL_NAME = "other-chat"\n', encoding="utf-8")
+    assert live_run.lesson_models("21", tmp_path) == {"chat": "small-chat", "embedding": "small-embed", "reads_variable": True}
+    assert live_run.lesson_models("22", tmp_path) == {"chat": "other-chat", "embedding": None, "reads_variable": False}
+    assert live_run.lesson_models("99", tmp_path) == {"chat": None, "embedding": None, "reads_variable": False}
+
+
+def test_only_the_lessons_that_read_the_variable_take_its_model():
+    reads = {lesson: live_run.lesson_models(lesson) for lesson in ("04", "05", "13", "16")}
+    assert [lesson for lesson, found in reads.items() if found["reads_variable"]] == ["13", "16"]
+    assert live_run.chat_model_of(reads["04"], "qwen3.5") == reads["04"]["chat"]
+    assert live_run.chat_model_of(reads["13"], "qwen3.5") == "qwen3.5"
+    assert live_run.chat_model_of(reads["13"], None) == reads["13"]["chat"]
+    assert live_run.model_cell(reads["16"], "qwen3.5") == f"qwen3.5 (chat), {reads['16']['embedding']} (embeddings)"
+
+
+def test_every_lesson_in_the_course_names_its_chat_model():
+    for lesson, _, _ in live_run.build_plan():
+        assert live_run.lesson_models(lesson)["chat"], lesson
+
+
+def test_the_report_gives_every_run_the_model_it_ran_with(monkeypatch, tmp_path):
+    plan = [("04", [], "demo"), ("05", [], "demo"), ("13", [], "demo"), ("16", ["eval"], "evaluation")]
+    report = fake_report(monkeypatch, tmp_path, plan, override="qwen3.5")
+    default = live_run.lesson_models("04")["chat"]
+    assert "- **Chat model of lessons 13 and 16:** qwen3.5 (set with `COURSE_CHAT_MODEL`)" in report
+    assert f"- **Chat model of the other lessons:** {default} (set in each lesson's code as `MODEL_NAME`" in report
+    assert "| Lesson | Title | Arguments | What it shows | Model | Exit | Seconds |" in report
+    rows = {line.split(" | ")[0][2:]: line for line in report.splitlines() if line.startswith("| 0") or line.startswith("| 1")}
+    assert f"| {default} (chat) |" in rows["04"] and f"| {default} (chat) |" in rows["05"]
+    assert "| qwen3.5 (chat) |" in rows["13"]
+    assert "| qwen3.5 (chat), nomic-embed-text (embeddings) |" in rows["16"]
+    assert report.count(f"Model: {default} (chat)") == 2
+    assert "Model: qwen3.5 (chat)\n" in report
+
+
+def test_without_the_variable_every_lesson_reports_its_own_model(monkeypatch, tmp_path):
+    report = fake_report(monkeypatch, tmp_path, [("04", [], "demo"), ("13", [], "demo")])
+    default = live_run.lesson_models("13")["chat"]
+    assert f"- **Chat model of lesson 13:** {default} (the default)" in report
+    assert "qwen3.5" not in report
+    assert report.count(f"Model: {default} (chat)") == 2
+
+
+def test_a_list_of_lessons_reads_as_a_sentence():
+    assert live_run.joined(["13"]) == "13"
+    assert live_run.joined(["13", "16"]) == "13 and 16"
+    assert live_run.joined(["13", "14", "16"]) == "13, 14 and 16"

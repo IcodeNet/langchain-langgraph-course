@@ -11,7 +11,9 @@ Run it with the course's own Python, after `npm run setup` in `course/`:
 
 Lessons 13 and 16 read the environment variable `COURSE_CHAT_MODEL`: set it to the name of another Ollama model, such as
 `qwen3.5`, and those two lessons use it in place of `llama3.2`. `bash scripts/live-run.sh qwen3.5` sets it and downloads
-the model first. The report says which chat model those lessons used.
+the model first. The report says which model each lesson ran with: it reads `MODEL_NAME` (and `EMBEDDING_MODEL_NAME`, where
+there is one) from each lesson's own `solution/main.py`, and uses `COURSE_CHAT_MODEL` in place of `MODEL_NAME` only for the
+lessons whose code reads that variable.
 
 The report names only the models that the course uses. Ollama lists every model on the computer, and a name there can be
 private (a model made for an employer, for example), so the report gives the number of the other models and not their names.
@@ -24,6 +26,7 @@ differently from one run to the next, so read a failure as "look at this lesson"
 
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import json
 import os
@@ -61,9 +64,9 @@ OUTPUT_LIMIT = 4000  # characters of output kept per run in the report
 # The models that the lessons use. A name without a tag, such as `llama3.2`, means the tag `latest`, as it does in Ollama.
 COURSE_MODELS = ("llama3.2", "nomic-embed-text")
 
-# The environment variable that lessons 13 and 16 read for another chat model, and the lessons that read it.
+# The environment variable that lessons 13 and 16 read for another chat model. Which lessons read it comes from their code
+# (see lesson_models), so the report stays right when a lesson starts or stops reading it.
 CHAT_MODEL_VARIABLE = "COURSE_CHAT_MODEL"
-CHAT_MODEL_LESSONS = ("13", "16")
 
 # The fixed answers given to lessons that ask a person a question.
 ANSWERS = {
@@ -124,6 +127,48 @@ def lesson_title(lesson: str, exercises: Path = EXERCISES) -> str:
             if line.startswith("# "):
                 return line[2:].strip()
     return f"Lesson {lesson}"
+
+
+def lesson_models(lesson: str, exercises: Path = EXERCISES) -> dict:
+    """What a lesson's `solution/main.py` says about its models, read from the code without running it.
+
+    Returns `chat` (the value of `MODEL_NAME`, or None when the code sets none), `embedding` (the value of
+    `EMBEDDING_MODEL_NAME`, or None) and `reads_variable` (True when the code names `COURSE_CHAT_MODEL`, so that the variable
+    can take the place of `MODEL_NAME`).
+    """
+    script = exercises / lesson / "solution" / "main.py"
+    found: dict = {"chat": None, "embedding": None, "reads_variable": False}
+    if not script.exists():
+        return found
+    names = {"MODEL_NAME": "chat", "EMBEDDING_MODEL_NAME": "embedding"}
+    for node in ast.walk(ast.parse(script.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in names:
+                    found[names[target.id]] = node.value.value
+        if isinstance(node, ast.Constant) and node.value == CHAT_MODEL_VARIABLE:
+            found["reads_variable"] = True
+    return found
+
+
+def joined(items: list[str]) -> str:
+    """Items for a sentence: `13`, `13 and 16`, `13, 14 and 16`."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def chat_model_of(models: dict, override: str | None) -> str:
+    """The chat model a lesson runs with: the one in `COURSE_CHAT_MODEL` when it is set and the lesson reads it, else its `MODEL_NAME`."""
+    if override and models["reads_variable"]:
+        return override
+    return models["chat"] or "not named in the lesson's code"
+
+
+def model_cell(models: dict, override: str | None) -> str:
+    """The report's Model column for one lesson: its chat model, and its embedding model when it has one."""
+    cell = f"{chat_model_of(models, override)} (chat)"
+    if models["embedding"]:
+        cell += f", {models['embedding']} (embeddings)"
+    return cell
 
 
 def build_plan(exercises: Path = EXERCISES) -> list[tuple[str, list[str], str]]:
@@ -250,8 +295,11 @@ def main() -> int:
         print("Ollama is running but has no models. Run `bash scripts/live-run.sh`, which downloads them first.")
         return 1
     override = chat_model_override()
-    chat_model = override or COURSE_MODELS[0]
     plan = build_plan()
+    models_of = {lesson: lesson_models(lesson) for lesson in dict.fromkeys(lesson for lesson, _, _ in plan)}
+    variable_lessons = [lesson for lesson, found in models_of.items() if found["reads_variable"]]
+    chat_model = override or ", ".join(sorted({chat_model_of(models_of[lesson], None) for lesson in variable_lessons}))
+    other_models = sorted({chat_model_of(found, None) for lesson, found in models_of.items() if lesson not in variable_lessons})
     results = []
     for lesson, args, why in plan:
         label = f"lesson {lesson}" + (f" {' '.join(args)}" if args else "")
@@ -272,24 +320,41 @@ def main() -> int:
         "",
         f"- **Computer:** {platform.system()} {platform.machine()}, Python {platform.python_version()}",
         f"- **Ollama models:** {models_line(models, [*COURSE_MODELS, *([override] if override else [])])}",
-        f"- **Chat model of lessons {' and '.join(CHAT_MODEL_LESSONS)}:** {chat_model}"
-        + (f" (set with `{CHAT_MODEL_VARIABLE}`)" if override else " (the default)"),
+        *(
+            [
+                f"- **Chat model of {'lesson' if len(variable_lessons) == 1 else 'lessons'} {joined(variable_lessons)}:** {chat_model}"
+                + (f" (set with `{CHAT_MODEL_VARIABLE}`)" if override else " (the default)")
+            ]
+            if variable_lessons
+            else []
+        ),
+        *(
+            [
+                f"- **Chat model of the other lessons:** {', '.join(other_models)}"
+                f" (set in each lesson's code as `MODEL_NAME`; `{CHAT_MODEL_VARIABLE}` does not change it)"
+            ]
+            if other_models
+            else []
+        ),
         f"- **Result:** {passed} of {len(results)} runs ended without an error (exit code 0).",
         "",
         "An exit code of 0 means the program ran to the end. It does not mean the answer was good: read each answer.",
         "",
-        "| Lesson | Title | Arguments | What it shows | Exit | Seconds |",
-        "|---|---|---|---|---|---|",
+        "The Model column gives the model each run used, read from the lesson's own code.",
+        "",
+        "| Lesson | Title | Arguments | What it shows | Model | Exit | Seconds |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in results:
         title = lesson_title(r["lesson"])
-        lines.append(f"| {r['lesson']} | {title} | {' '.join(r['args']) or '(none)'} | {r['why']} | {r['exit']} | {r['seconds']} |")
+        model = model_cell(models_of[r["lesson"]], override)
+        lines.append(f"| {r['lesson']} | {title} | {' '.join(r['args']) or '(none)'} | {r['why']} | {model} | {r['exit']} | {r['seconds']} |")
     for r in results:
         title = lesson_title(r["lesson"])
         heading = f"## Lesson {r['lesson']}" + ("" if title == f"Lesson {r['lesson']}" else f", {title}")
         if r["args"]:
             heading += f": `{' '.join(r['args'])}`"
-        lines += ["", heading, "", "Output:", "", fence(r["stdout"])]
+        lines += ["", heading, "", f"Model: {model_cell(models_of[r['lesson']], override)}", "", "Output:", "", fence(r["stdout"])]
         if r["stderr"].strip():
             lines += ["", "Errors and warnings:", "", fence(r["stderr"])]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
