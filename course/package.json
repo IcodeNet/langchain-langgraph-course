@@ -6,7 +6,11 @@
   "engines": {
     "node": ">=22.13.0"
   },
+  "config": {
+    "localModel": "llama3.2"
+  },
   "scripts": {
+    "help": "node icode/help.mjs",
     "setup": "node icode/run.mjs setup",
     "doctor": "node icode/run.mjs doctor",
     "start": "node icode/run.mjs start",
@@ -16,6 +20,7 @@
     "learn:write": "node icode/learn.mjs write",
     "test": "node icode/acceptance.mjs",
     "test:tools": "vitest run --dir icode --testTimeout=60000",
+    "local-model": "node icode/local-model.mjs",
     "setup:python": "node icode/python-env.mjs setup",
     "doctor:python": "node icode/python-env.mjs doctor"
   },

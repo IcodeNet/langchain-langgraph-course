@@ -183,7 +183,7 @@ Open **Your code**. In `main.py`, the shop data (`STOCK` and `PRICES_PENCE`: for
 
 Run the tests. They use a scripted fake that plays a model that asks for tools, makes mistakes and recovers, so they pass without Ollama.
 
-Then try the real thing. This lesson uses the model `llama3.2`, a small free model from the Ollama library, named by `MODEL_NAME` near the top of `main.py`. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer; the download is a couple of gigabytes). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/04/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
+Then try the real thing. This lesson uses the model `llama3.2`, a small free model from the Ollama library, named by `MODEL_NAME` near the top of `main.py`. Get Ollama and `llama3.2` ready: `npm run local-model`, in `course/`, starts Ollama if needed and downloads the model if it is missing (Ollama is free and runs on your computer; the download is a couple of gigabytes). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/04/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
 ```sh
 python main.py "How many MUG-01 are in stock, and what do 3 of them cost?"

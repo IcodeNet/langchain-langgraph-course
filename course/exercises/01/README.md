@@ -19,14 +19,14 @@ tests      ──►  fake chat model (answers you scripted, nothing else runs)
 
 ## Theory
 
-**Set-up.** You need three things.
+**Set-up.** You need three things. `npm run help`, in `course/`, shows which of them you already have and gives the next command. It changes nothing.
 
 1. **Python 3.11 or later**, from [python.org](https://www.python.org/downloads/).
 2. **This course's packages**, installed by `npm run setup` in `course/` (see the README). It makes a virtual environment, a private folder of packages for this course, so nothing is installed system-wide.
-3. **Ollama**, from [ollama.com](https://ollama.com/download). After installing it, download a model once, in a terminal:
+3. **Ollama**, from [ollama.com](https://ollama.com/download). After installing it, run this once, in `course/`. It starts Ollama if needed, downloads the model, and shows what to do when something is missing:
 
    ```sh
-   ollama pull llama3.2
+   npm run local-model
    ```
 
    `llama3.2` is a small model from the [Ollama library](https://ollama.com/library/llama3.2). It is a download of a couple of gigabytes, and it runs on an ordinary laptop. A bigger model answers better and runs more slowly. Ollama keeps a small server running in the background on port 11434, and LangChain talks to it there.
@@ -120,7 +120,7 @@ Open **Your code**. In `main.py`, write two functions. The tests are the specifi
 
 Run the tests. They use a scripted fake, so they pass without Ollama.
 
-Then try the real thing. Make sure Ollama is running and `ollama pull llama3.2` has finished. Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/01/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
+Then try the real thing. Get Ollama and `llama3.2` ready: `npm run local-model`, in `course/`, starts Ollama if needed and downloads the model if it is missing. Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/01/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
 ```sh
 python main.py "Why is the sky blue?"
