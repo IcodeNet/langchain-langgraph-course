@@ -190,7 +190,7 @@ Each unfinished function in the starter has a line `__tracebackhide__ = True`. I
 
 Run the tests. They use a scripted fake that plays a model that asks for tools, makes mistakes and recovers, so they pass without Ollama.
 
-Then try the real thing. This lesson uses the model `llama3.2`, a small free model from the Ollama library, named by `MODEL_NAME` near the top of `main.py`. Make sure Ollama is running and has `llama3.2`: `npm run local-model`, in `course/`, checks both (Ollama is free and runs on your computer; the download is a couple of gigabytes). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/05/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
+Then try the real thing. This lesson uses the model `llama3.2`, a small free model from the Ollama library, named by `MODEL_NAME` near the top of `main.py`. Get Ollama and `llama3.2` ready: `npm run local-model`, in `course/`, starts Ollama if needed and downloads the model if it is missing (Ollama is free and runs on your computer; the download is a couple of gigabytes). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/05/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
 ```sh
 python main.py "How many MUG-01 are in stock, and what do 3 of them cost?"

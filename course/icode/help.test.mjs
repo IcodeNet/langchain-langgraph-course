@@ -37,7 +37,7 @@ describe("help", () => {
 
   it("asks for setup when a part of the course is missing", async () => {
     const root = course({ python: true });
-    const { list } = await steps({ root, node: "v24.0.0", run: installed(all), fetchImpl: closed, exists: (path) => !path.endsWith(".venv") });
+    const { list } = await steps({ root, node: "v24.0.0", run: installed(all), fetchImpl: closed, exists: (path) => !path.includes("pytest") });
     expect(list.at(-1)).toMatchObject({ state: "to do", command: "npm run setup" });
   });
 
@@ -53,6 +53,18 @@ describe("help", () => {
     const state = async (name) => (await steps({ root, run: installed(all), fetchImpl: ollama(name), exists: () => true })).list.at(-1).state;
     expect(await state("llama3.2:latest")).toBe("done");
     expect(await state("llama3.2:1b")).toBe("optional");
+  });
+
+  it("takes the first Python that is new enough, as the set-up does", async () => {
+    const root = course({ python: true });
+    const { list } = await steps({ root, run: installed({ git: all.git, python3: "Python 3.9.6", python: "Python 3.12.4" }), fetchImpl: closed, exists: () => true });
+    expect(list[2]).toMatchObject({ state: "done", found: "Python 3.12.4" });
+  });
+
+  it("does not send a learner who has Ollama to download it again", async () => {
+    const root = course({ model: "llama3.2" });
+    const text = render(await steps({ root, run: installed(all), fetchImpl: closed, exists: () => true }));
+    expect(text).toContain("https://ollama.com/download (skip this if you already have it)");
   });
 
   it("shows no Python or model step in a course that needs neither", async () => {

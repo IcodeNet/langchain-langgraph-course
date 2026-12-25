@@ -1,6 +1,8 @@
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { chosenModel, EXIT, hasModel, installHelp, main } from "./local-model.mjs";
+import { DEFAULT_MODEL } from "./python-env.mjs";
 
 /** A pretend Ollama. `installed`, `running` and `models` are its state; `calls` records every command. */
 function ollama({ installed = true, running = false, models = [], starts = true, pullCode = 0 } = {}) {
@@ -75,6 +77,11 @@ describe("local-model", () => {
   it("does not take another size of a model for the default one", () => {
     expect(hasModel(["llama3.2:latest"], "llama3.2")).toBe(true);
     expect(hasModel(["llama3.2:1b"], "llama3.2")).toBe(false);
+  });
+
+  it("prepares the model that `npm run help` names", () => {
+    const { config } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    expect(config.localModel).toBe(DEFAULT_MODEL);
   });
 
   it("gives help for each system", () => {

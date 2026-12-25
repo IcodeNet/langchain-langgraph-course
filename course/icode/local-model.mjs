@@ -18,23 +18,25 @@ export const EXIT = Object.freeze({ ready: 0, failed: 1, notInstalled: 2 });
 
 /** The model to prepare: COURSE_CHAT_MODEL, as in the lessons, or the course's default. Null when it is not a model name. */
 export function chosenModel(env = process.env) {
-  const model = env.COURSE_CHAT_MODEL || DEFAULT_MODEL;
+  const model = env.COURSE_CHAT_MODEL?.trim() || DEFAULT_MODEL;
   return /^[A-Za-z0-9][A-Za-z0-9._\-/]*(:[A-Za-z0-9._\-]+)?$/.test(model) ? model : null;
 }
 
 /** What to do when Ollama is missing. Printed only: nothing is installed without the learner. */
 export function installHelp(platform = process.platform) {
-  const command = {
-    darwin: ["", "or with Homebrew:", "", "  brew install ollama"],
-    linux: ["", "or with Ollama's own installer, a script that asks for your password (you can read it at that address first):", "", "  curl -fsSL https://ollama.com/install.sh | sh"],
-    win32: [],
-  }[platform] ?? [];
+  const how = {
+    darwin: [`Download it from ${DOWNLOAD} and open it once, or install it with Homebrew:`, "", "  brew install ollama"],
+    linux: [
+      `Install it with Ollama's own installer, a script that may ask for your password. You can read it at that address first (${DOWNLOAD} explains it):`,
+      "",
+      "  curl -fsSL https://ollama.com/install.sh | sh",
+    ],
+  }[platform] ?? [`Download it from ${DOWNLOAD} and open it once.`];
   return [
-    "Ollama is not installed. It is a free program that runs models on your own computer, with no account.",
-    `Download it from ${DOWNLOAD} and open it once,`.replace(/,$/, command.length ? "," : "."),
-    ...command,
+    "Ollama is not installed, or this terminal cannot find it. It is a free program that runs models on your own computer.",
+    ...how,
     "",
-    "Then run `npm run local-model` again. In a terminal that was already open, the new command may not be found: open a new one.",
+    "Then open a new terminal, go to the course folder and run `npm run local-model` again.",
   ].join("\n");
 }
 
@@ -58,7 +60,7 @@ function startServer(launch) {
   const log = join(tmpdir(), "ollama-serve.log");
   const out = openSync(log, "a");
   // This computer only, whatever OLLAMA_HOST says.
-  const child = launch("ollama", ["serve"], { detached: true, stdio: ["ignore", out, out], env: { ...process.env, OLLAMA_HOST: new URL(OLLAMA_URL).host } });
+  const child = launch("ollama", ["serve"], { detached: true, windowsHide: true, stdio: ["ignore", out, out], env: { ...process.env, OLLAMA_HOST: new URL(OLLAMA_URL).host } });
   child.on?.("error", () => {});
   child.unref?.();
   return { log, child };
@@ -89,9 +91,10 @@ export async function main({
     error(`COURSE_CHAT_MODEL is not a model name: ${env.COURSE_CHAT_MODEL}`);
     return EXIT.failed;
   }
+  let started = false;
   let models = await listModels(fetchImpl);
   if (models === null) {
-    const version = run("ollama", ["--version"], { encoding: "utf8" });
+    const version = run("ollama", ["--version"], { encoding: "utf8", windowsHide: true });
     if (version.error || version.status !== 0) {
       error(installHelp(platform));
       return EXIT.notInstalled;
@@ -107,8 +110,9 @@ export async function main({
       error(`Ollama did not start. Open the Ollama app, or run \`ollama serve\` in another terminal, then run this again. Its messages are in ${server.log}.`);
       return EXIT.failed;
     }
+    started = true;
   }
-  log("ok    Ollama is running");
+  log(`ok    Ollama is running${started ? ". It keeps running in the background until you restart the computer" : ""}`);
   if (!hasModel(models, model)) {
     log(`Downloading ${model}${model === DEFAULT_MODEL ? " (about 2 GB, once)" : ""} ...`);
     if ((await pull(model, launch)) !== 0) {
@@ -116,7 +120,7 @@ export async function main({
       return EXIT.failed;
     }
   }
-  log(`ok    ${model} is ready. It is free and runs on this computer.`);
+  log(`ok    ${model} is ready.${model === DEFAULT_MODEL ? " It is free and runs on this computer." : ""}`);
   return EXIT.ready;
 }
 

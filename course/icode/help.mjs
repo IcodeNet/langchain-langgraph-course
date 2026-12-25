@@ -18,13 +18,20 @@ export function atLeast(text, minimum) {
   return true;
 }
 
-/** The first line that a command prints for its version, or null when it is not installed. */
-export function versionOf(commands, run = spawnSync) {
+/**
+ * The first line that a command prints for its version, or null when none is installed. With `minimum`, the first
+ * command that is new enough wins, as in the set-up; when all are older, the first one found is returned.
+ */
+export function versionOf(commands, run = spawnSync, minimum) {
+  let older = null;
   for (const command of commands) {
-    const result = run(command, ["--version"], { encoding: "utf8" });
-    if (!result.error && result.status === 0) return (result.stdout || result.stderr).trim().split("\n")[0];
+    const result = run(command, ["--version"], { encoding: "utf8", windowsHide: true });
+    if (result.error || result.status !== 0) continue;
+    const version = (result.stdout || result.stderr).trim().split("\n")[0];
+    if (!minimum || atLeast(version, minimum)) return version;
+    older ??= version;
   }
-  return null;
+  return older;
 }
 
 async function ollamaModels(fetchImpl) {
@@ -48,13 +55,15 @@ export async function steps({ root, run = spawnSync, fetchImpl = fetch, node = p
   list.push({ title: "Git", state: git ? "done" : "to do", found: git, why: "It downloads the course and its updates.", link: "https://git-scm.com/downloads" });
   for (const { requires } of course.tracks ?? []) {
     if (requires?.tool !== "Python") continue;
-    const python = versionOf(["python3", "python"], run);
+    const python = versionOf([process.env.PYTHON, "python3", "python"].filter(Boolean), run, requires.minVersion);
     list.push({ title: `Python ${requires.minVersion} or later`, state: atLeast(python, requires.minVersion) ? "done" : "to do", found: python, why: "You write your code in it.", link: requires.installUrl });
   }
-  const parts = [join(root, ".icode/engine/package.json"), ...(pkg.scripts["setup:python"] ? [join(root, ".venv")] : [])];
-  list.push({ title: "The course's own files", state: parts.every((part) => exists(part)) ? "done" : "to do", why: "One command downloads the workshop and the packages into this course's folder. It takes a few minutes, once.", command: "npm run setup" });
-  if (pkg.scripts["local-model"]) {
-    const model = pkg.config?.localModel;
+  // pytest is one of the packages that set-up installs last, so an interrupted set-up does not count as done.
+  const pytest = [join(root, ".venv", "bin", "pytest"), join(root, ".venv", "Scripts", "pytest.exe")];
+  const installed = exists(join(root, ".icode/engine/package.json")) && (!pkg.scripts["setup:python"] || pytest.some((path) => exists(path)));
+  list.push({ title: "The course's own files", state: installed ? "done" : "to do", why: "One command downloads the workshop and the packages into this course's folder. It takes a few minutes, once.", command: "npm run setup" });
+  const model = pkg.config?.localModel;
+  if (pkg.scripts["local-model"] && model) {
     const models = await ollamaModels(fetchImpl);
     const ready = Boolean(models?.includes(model.includes(":") ? model : `${model}:latest`));
     list.push({
@@ -62,7 +71,7 @@ export async function steps({ root, run = spawnSync, fetchImpl = fetch, node = p
       state: ready ? "done" : "optional",
       why: "Ollama is a free program that runs models on your own computer. The tests work without it. You need it to try your code with a real model. The command starts Ollama and downloads the model if it is missing, or shows how to install Ollama. It deletes nothing.",
       command: "npm run local-model",
-      link: "https://ollama.com/download",
+      link: "https://ollama.com/download (skip this if you already have it)",
     });
   }
   return { title: course.title, list };
@@ -93,6 +102,7 @@ export function render({ title, list }) {
       "  3. Stuck? \"Compare\" shows your code beside the solution.",
       `  Watch it in 1 minute 24 seconds: ${VIDEO}`,
       "",
+      ...(list.some((step) => step.state === "optional") ? ["To try a real model later, run `npm run local-model`.", ""] : []),
       "Something wrong? Run `npm run doctor`: it checks the set-up and names what to fix.",
     );
   return lines.join("\n");

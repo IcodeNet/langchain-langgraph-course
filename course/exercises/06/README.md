@@ -227,7 +227,7 @@ Open **Your code**. In `main.py`, the shop data (`STOCK`, `PRICES_PENCE`, `MAX_O
 
 The folder holds a file `pytest.ini`. It makes pytest print each failure in a short form, so the output of the unfinished starter stays short. Leave it as it is. The tests use the scripted fake model, so they pass without Ollama.
 
-Then try the real thing. Make sure Ollama is running and has `llama3.2`: `npm run local-model`, in `course/`, checks both (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/06/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
+Then try the real thing. Get Ollama and `llama3.2` ready: `npm run local-model`, in `course/`, starts Ollama if needed and downloads the model if it is missing (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/06/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
 ```sh
 python main.py "Please order 3 of MUG-01. My email is jo.smith@example.com."

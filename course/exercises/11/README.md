@@ -170,7 +170,7 @@ The folder holds a file `pytest.ini`. It makes pytest print each failure in a sh
 
 When you first run the tests on the starter, 19 of the 73 pass and 54 fail. That is expected, and nothing is broken. The tests that pass check the code that is written for you (such as `lookup_order`, `choices_left` and `start_input`) and show how LangGraph treats subgraphs on small graphs of their own, so they need none of your functions. The 54 that fail are the ones that your fourteen pieces make pass.
 
-Then try the real thing. Make sure Ollama is running and has `llama3.2`: `npm run local-model`, in `course/`, checks both (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/11/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
+Then try the real thing. Get Ollama and `llama3.2` ready: `npm run local-model`, in `course/`, starts Ollama if needed and downloads the model if it is missing (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/11/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and run:
 
 ```sh
 python main.py ord-1001 "Can I send my mug back?"

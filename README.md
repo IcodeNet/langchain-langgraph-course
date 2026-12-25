@@ -121,7 +121,7 @@ From `course/`:
 | `npm run setup` | Clones the pinned engine, installs it and the course dependencies, then makes the Python environment (`setup:python`) |
 | `npm run doctor` | Makes sure the engine is on its pinned commit (and moves it there if not), checks Node.js, npm and the course dependencies, finds Python, then runs `doctor:python`. Prints one line; `npm run doctor -- --json` shows every check |
 | `npm run doctor:python` | Checks the Python in `course/.venv`, the pinned packages, and whether Ollama answers and has `llama3.2` (a warning only, because the tests do not need Ollama) |
-| `npm run local-model` | Gets the free local model ready: starts Ollama and downloads `llama3.2`, or shows how to install Ollama. It never deletes a model |
+| `npm run local-model` | Gets the free local model ready: starts Ollama and downloads `llama3.2`, or shows how to install Ollama. It never deletes a model. Clear `COURSE_CHAT_MODEL` first, or it prepares that model instead |
 | `npm start` | Starts the workshop UI (5173) and its API (4317) |
 | `npm run validate` | Checks the course structure, manifests and check questions |
 | `npm test` | Engine acceptance: every starter fails, every solution passes, and the learner journey works |
