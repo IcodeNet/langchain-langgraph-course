@@ -19,7 +19,7 @@ tests      ──►  fake chat model (answers you scripted, nothing else runs)
 
 ## Theory
 
-**Set-up.** You need three things.
+**Set-up.** You need three things. `npm run help`, in `course/`, shows which of them you already have and gives the next command. It changes nothing.
 
 1. **Python 3.11 or later**, from [python.org](https://www.python.org/downloads/).
 2. **This course's packages**, installed by `npm run setup` in `course/` (see the README). It makes a virtual environment, a private folder of packages for this course, so nothing is installed system-wide.

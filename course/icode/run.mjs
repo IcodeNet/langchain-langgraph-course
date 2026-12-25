@@ -71,4 +71,5 @@ const child = spawn(process.execPath, [join(engine, "packages/cli/bin.mjs"), ...
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
 child.on("exit", (code) => {
   process.exitCode = code ?? 1;
+  if (command === "setup" && code === 0) console.log("New here? `npm run help` shows the set-up step by step, and what to do next.");
 });
