@@ -140,7 +140,7 @@ The tests use the scripted fake model, a folder of the test's own for traces and
 
 When you first run the tests on the starter, 7 of the 48 pass and 41 fail. That is expected, and nothing is broken. The 7 that pass check code that is written for you (the settings, `make_model`, `sse_event`, the LangSmith check and the shop's tools), the fixture that keeps the tests off the network, and what happens when a checkpointer is made for each request, which uses a small graph of its own, so they need none of your functions. The 41 that fail are the ones that your eight functions make pass.
 
-Then run it for real. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/15/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and start the service:
+Then run it for real. Make sure Ollama is running and has `llama3.2`: `npm run local-model`, in `course/`, checks both (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/15/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and start the service:
 
 ```sh
 python main.py

@@ -84,7 +84,7 @@ function setup() {
       return 1;
     }
   }
-  console.log("Python environment ready. Next: install Ollama (https://ollama.com/download) and run `ollama pull " + DEFAULT_MODEL + "`.");
+  console.log("Python environment ready. To try a real model, run `npm run local-model`: it checks Ollama (free) and downloads " + DEFAULT_MODEL + ".");
   return 0;
 }
 
@@ -116,11 +116,11 @@ async function doctor() {
   try {
     const response = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(2000) });
     const models = ((await response.json()).models ?? []).map((model) => model.name);
-    if (models.some((name) => name === DEFAULT_MODEL || name.startsWith(DEFAULT_MODEL + ":")))
+    if (models.some((name) => name === DEFAULT_MODEL || name === DEFAULT_MODEL + ":latest"))
       console.log(`ok    Ollama is running and has ${DEFAULT_MODEL}`);
-    else console.log(`warn  Ollama is running but ${DEFAULT_MODEL} is not downloaded. Run \`ollama pull ${DEFAULT_MODEL}\`.`);
+    else console.log(`warn  Ollama is running but ${DEFAULT_MODEL} is not downloaded. Run \`npm run local-model\`.`);
   } catch {
-    console.log("warn  Ollama does not answer on 127.0.0.1:11434. The tests do not need it. To try a real model, install Ollama (https://ollama.com/download) and start it.");
+    console.log("warn  Ollama does not answer on 127.0.0.1:11434. The tests do not need it. To try a real model, run `npm run local-model`: it starts Ollama, or shows how to install it.");
   }
   return failed ? 1 : 0;
 }

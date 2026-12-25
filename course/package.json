@@ -16,6 +16,7 @@
     "learn:write": "node icode/learn.mjs write",
     "test": "node icode/acceptance.mjs",
     "test:tools": "vitest run --dir icode --testTimeout=60000",
+    "local-model": "node icode/local-model.mjs",
     "setup:python": "node icode/python-env.mjs setup",
     "doctor:python": "node icode/python-env.mjs doctor"
   },

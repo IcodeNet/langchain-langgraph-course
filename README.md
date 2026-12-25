@@ -64,7 +64,7 @@ RAG is retrieval-augmented generation: answering from your own documents. MCP is
 - **Python 3.11 or later**, from [python.org](https://www.python.org/downloads/).
 - **Node.js 22.13 or later**, with npm, because Icode Workshop runs on Node.js. You write Python; Node.js only runs the course engine.
 - **Git.**
-- **Ollama** (optional for the tests, needed to try a real model): [ollama.com/download](https://ollama.com/download). Then run `ollama pull llama3.2` once. The model is a download of a couple of gigabytes and runs on an ordinary laptop.
+- **Ollama** (optional for the tests, needed to try a real model): [ollama.com/download](https://ollama.com/download). Then run `npm run local-model` in `course/`: it starts Ollama if needed and downloads `llama3.2`, once. The model is a download of a couple of gigabytes and runs on an ordinary laptop.
 
 ## Run it locally
 
@@ -119,6 +119,7 @@ From `course/`:
 | `npm run setup` | Clones the pinned engine, installs it and the course dependencies, then makes the Python environment (`setup:python`) |
 | `npm run doctor` | Makes sure the engine is on its pinned commit (and moves it there if not), checks Node.js, npm and the course dependencies, finds Python, then runs `doctor:python`. Prints one line; `npm run doctor -- --json` shows every check |
 | `npm run doctor:python` | Checks the Python in `course/.venv`, the pinned packages, and whether Ollama answers and has `llama3.2` (a warning only, because the tests do not need Ollama) |
+| `npm run local-model` | Gets the free local model ready: starts Ollama and downloads `llama3.2`, or shows how to install Ollama. It never deletes a model |
 | `npm start` | Starts the workshop UI (5173) and its API (4317) |
 | `npm run validate` | Checks the course structure, manifests and check questions |
 | `npm test` | Engine acceptance: every starter fails, every solution passes, and the learner journey works |

@@ -190,7 +190,7 @@ The tests use the scripted fake model and a folder of the test's own for traces,
 
 When you first run the tests on the starter, 7 of the 44 pass and 37 fail. That is expected, and nothing is broken. The 7 that pass check code that is written for you (the settings, `make_model`, `message_summary`, `summarise_trace`, the LangSmith check and the shop's tools) and the fixture that keeps the tests off the network, so they need none of your functions. The 37 that fail are the ones that your twelve functions make pass. Many of them fail with `A callback hook failed: NotImplementedError ...`: that is LangChain reporting that a hook of your unfinished recorder raised (see the traps in Part 1).
 
-Then run it for real. Make sure Ollama is running and `ollama pull llama3.2` has finished (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/14/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and ask the bot a question:
+Then run it for real. Make sure Ollama is running and has `llama3.2`: `npm run local-model`, in `course/`, checks both (Ollama is free and runs on your computer). Your copy of `main.py` is saved in `course/.workshop/tracks/python/playgrounds/14/`. In a terminal, activate the course's virtual environment (in `course/`, run `source .venv/bin/activate`, or `.venv\Scripts\activate` on Windows), go to that folder and ask the bot a question:
 
 ```sh
 python main.py "Where is order ord-1002?"
